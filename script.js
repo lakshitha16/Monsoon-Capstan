@@ -15,6 +15,8 @@ const gameState = {
   lastTime: 0,
   accumulator: 0,
   isRunning: true,
+  isGameOver: false,
+  failReason: '',
   time: 0,
 };
 
@@ -280,6 +282,78 @@ function updateSwitches(dt) {
   }
 }
 
+function rectsOverlap(a, b) {
+  return (
+    a.x < b.x + b.w &&
+    a.x + a.w > b.x &&
+    a.y < b.y + b.h &&
+    a.y + a.h > b.y
+  );
+}
+
+function triggerGameOver(reason) {
+  gameState.isGameOver = true;
+  gameState.isRunning = false;
+  gameState.failReason = reason;
+}
+
+function resetGame() {
+  player.x = 240;
+  player.y = 455;
+  player.vx = 0;
+  player.vy = 0;
+
+  barge.x = 480;
+  barge.y = 255;
+  barge.vx = 0;
+  barge.vy = 0;
+
+  capstan.chainLength = 75;
+  capstan.angle = 0;
+  capstan.targetAngle = 0;
+  capstan.tension = 0.65;
+
+  monsoonRunoff.level = 0.25;
+  gameState.isGameOver = false;
+  gameState.isRunning = true;
+  gameState.failReason = '';
+}
+
+function checkCollisions() {
+  if (monsoonRunoff.level < monsoonRunoff.criticalThreshold) return;
+
+  const playerBox = {
+    x: player.x - player.width / 2,
+    y: player.y - player.height / 2,
+    w: player.width,
+    h: player.height,
+  };
+
+  // Active overflow zones along flooded terrace bunds (excluding wooden bridges)
+  const overflowZones = [
+    { x: 0, y: 263, w: 424, h: 14 },
+    { x: 536, y: 263, w: 424, h: 14 },
+    { x: 0, y: 333, w: 424, h: 14 },
+    { x: 536, y: 333, w: 424, h: 14 },
+    { x: 0, y: 413, w: 410, h: 14 },
+    { x: 550, y: 413, w: 410, h: 14 },
+    // Lower sluiceway flood spill-out
+    { x: 400, y: 495, w: 160, h: 45 },
+  ];
+
+  for (const zone of overflowZones) {
+    if (rectsOverlap(playerBox, zone)) {
+      triggerGameOver('Swept away by monsoon terrace overflow!');
+      return;
+    }
+  }
+
+  // Check if barge is lost over the lower sluiceway during critical runoff
+  if (barge.y + barge.height / 2 >= GAME_CONFIG.height - 6) {
+    triggerGameOver('The heavy barge was lost to the flood!');
+  }
+}
+
 function update(dt) {
   gameState.time += dt;
 
@@ -290,6 +364,7 @@ function update(dt) {
   updateBarge(dt);
   updateMirrors(dt);
   updateSwitches(dt);
+  checkCollisions();
 
   // Drift clouds
   for (const cloud of clouds) {
@@ -906,6 +981,27 @@ function drawRunoffIndicators() {
   ctx.fillRect(barX, barY, barW * monsoonRunoff.level, barH);
 }
 
+function drawGameOverOverlay() {
+  if (!gameState.isGameOver) return;
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+  ctx.fillRect(0, 0, GAME_CONFIG.width, GAME_CONFIG.height);
+
+  ctx.fillStyle = '#f87171';
+  ctx.font = 'bold 32px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('FLOOD OVERFLOW!', GAME_CONFIG.width / 2, GAME_CONFIG.height / 2 - 28);
+
+  ctx.fillStyle = '#f9fafb';
+  ctx.font = '18px system-ui, -apple-system, sans-serif';
+  ctx.fillText(gameState.failReason, GAME_CONFIG.width / 2, GAME_CONFIG.height / 2 + 8);
+
+  ctx.fillStyle = '#9ca3af';
+  ctx.font = '14px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Press [Space] or Click to Retry', GAME_CONFIG.width / 2, GAME_CONFIG.height / 2 + 44);
+}
+
 function draw() {
   drawSkyAndHills();
   drawTerraces();
@@ -919,6 +1015,7 @@ function draw() {
   drawPlayer();
   drawRipplesAndRain();
   drawRunoffIndicators();
+  drawGameOverOverlay();
 }
 
 function gameLoop(timestamp) {
@@ -954,6 +1051,10 @@ function init() {
   window.addEventListener('resize', configureCanvas);
   window.addEventListener('keydown', (e) => {
     keys[e.code] = true;
+    if (gameState.isGameOver && e.code === 'Space') {
+      resetGame();
+      return;
+    }
     if (!e.repeat) {
       if (e.code === 'KeyE') stepCapstan(-1);
       if (e.code === 'KeyQ') stepCapstan(1);
@@ -979,6 +1080,10 @@ function init() {
   });
 
   canvas.addEventListener('mousedown', (e) => {
+    if (gameState.isGameOver) {
+      resetGame();
+      return;
+    }
     const pos = getCanvasCoords(e.clientX, e.clientY);
     const distToCapstan = Math.hypot(pos.x - capstan.x, pos.y - capstan.y);
     if (distToCapstan <= capstan.radius + 16) {
