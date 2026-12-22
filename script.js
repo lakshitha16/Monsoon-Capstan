@@ -157,8 +157,14 @@ function updateCapstan(dt) {
   const angleDiff = capstan.targetAngle - capstan.angle;
   capstan.angle += angleDiff * Math.min(1, dt * 14);
 
-  // Relax tension and pawl flash
-  capstan.tension += (0.65 - capstan.tension) * Math.min(1, dt * 4);
+  // Compute physical chain tension from barge pull vs. paid-out chain length
+  const bowX = barge.x;
+  const bowY = barge.y - barge.height / 2 + 6;
+  const actualDist = Math.hypot(bowX - capstan.fairlead.x, bowY - capstan.fairlead.y);
+  const stretch = actualDist - capstan.chainLength;
+  const targetTension = Math.max(0.1, Math.min(1, 0.5 + stretch / 20));
+
+  capstan.tension += (targetTension - capstan.tension) * Math.min(1, dt * 6);
   capstan.pawlFlash = Math.max(0, capstan.pawlFlash - dt * 5);
 }
 
@@ -550,39 +556,44 @@ function drawAnchorChain() {
   const bowX = barge.x;
   const bowY = barge.y - barge.height / 2 + 6;
   const fl = capstan.fairlead;
+  const linkPhase = (capstan.angle / (Math.PI * 2)) * 4;
 
   // Draw chain from capstan drum to fairlead pulley
-  drawChainSegment(capstan.x, capstan.y, fl.x, fl.y, 0);
+  drawChainSegment(capstan.x, capstan.y, fl.x, fl.y, 0, capstan.tension, linkPhase);
 
-  // Draw chain from fairlead pulley down to barge bow (with slight sag when slack)
-  const sag = (1 - capstan.tension) * 10;
-  drawChainSegment(fl.x, fl.y, bowX, bowY, sag);
+  // Draw chain from fairlead pulley down to barge bow (sagging when slack)
+  const sag = (1 - capstan.tension) * 16;
+  drawChainSegment(fl.x, fl.y, bowX, bowY, sag, capstan.tension, linkPhase);
 
   // Fairlead iron ring/pulley on sluice bank
   ctx.fillStyle = '#374151';
   ctx.beginPath();
   ctx.arc(fl.x, fl.y, 5, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#9ca3af';
+  ctx.strokeStyle = capstan.tension > 0.75 ? '#fbbf24' : '#9ca3af';
   ctx.lineWidth = 1.5;
   ctx.stroke();
 }
 
-function drawChainSegment(x1, y1, x2, y2, sag) {
+function drawChainSegment(x1, y1, x2, y2, sag, tension, linkPhase) {
   const dist = Math.hypot(x2 - x1, y2 - y1);
   const links = Math.max(4, Math.floor(dist / 9));
 
-  ctx.strokeStyle = '#374151';
+  // Base chain line (brightens slightly under high tension)
+  ctx.strokeStyle = tension > 0.8 ? '#4b5563' : '#374151';
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.moveTo(x1, y1);
   ctx.quadraticCurveTo((x1 + x2) / 2, (y1 + y2) / 2 + sag, x2, y2);
   ctx.stroke();
 
-  // Individual chain link highlights
-  ctx.fillStyle = '#9ca3af';
-  for (let i = 1; i < links; i++) {
-    const t = i / links;
+  // Animated chain links moving along the curve as the capstan rotates
+  ctx.fillStyle = tension > 0.8 ? '#fde68a' : '#9ca3af';
+  const phase = ((linkPhase % 1) + 1) % 1;
+  for (let i = 0; i < links; i++) {
+    const t = (i + phase) / links;
+    if (t <= 0 || t >= 1) continue;
+
     const invT = 1 - t;
     const midX = (x1 + x2) / 2;
     const midY = (y1 + y2) / 2 + sag;
@@ -590,7 +601,7 @@ function drawChainSegment(x1, y1, x2, y2, sag) {
     const ly = invT * invT * y1 + 2 * invT * t * midY + t * t * y2;
 
     ctx.beginPath();
-    ctx.arc(lx, ly, 1.6, 0, Math.PI * 2);
+    ctx.arc(lx, ly, 1.7, 0, Math.PI * 2);
     ctx.fill();
   }
 }
