@@ -172,14 +172,22 @@ function updateBarge(dt) {
   // Target Y coupled to capstan chain payout from the fairlead
   const bowOffset = barge.height / 2 - 6;
   const targetY = capstan.fairlead.y + capstan.chainLength + bowOffset;
+  const displacement = targetY - barge.y;
 
-  // Heavy inertia + downstream current drift
-  const pullForce = (targetY - barge.y) * 3.2;
-  barge.vy += ((pullForce + barge.driftSpeed * 0.25) / barge.mass) * dt * 10;
-  barge.vy *= barge.drag;
-  barge.vx *= barge.drag;
+  // Apply gradual force based on capstan chain tension (upstream) or current drift (downstream)
+  const tensionFactor = 0.4 + capstan.tension * 0.8;
+  const pullAccel = (displacement * tensionFactor * barge.acceleration) / barge.mass;
+  const currentAccel = (barge.driftSpeed * 0.15) / barge.mass;
 
-  // Clamp to maxSpeed
+  barge.vy += (pullAccel + currentAccel) * dt;
+  barge.vy *= Math.pow(barge.drag, dt * 60);
+
+  // Gently center barge in the sluice channel
+  const centerOffset = 480 - barge.x;
+  barge.vx += (centerOffset * 2.0) * dt;
+  barge.vx *= Math.pow(barge.drag, dt * 60);
+
+  // Clamp to maxSpeed for gradual, heavy movement
   const speed = Math.hypot(barge.vx, barge.vy);
   if (speed > barge.maxSpeed) {
     const scale = barge.maxSpeed / speed;
