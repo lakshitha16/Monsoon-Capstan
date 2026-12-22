@@ -14,6 +14,7 @@ const FIXED_TIMESTEP = 1 / GAME_CONFIG.targetFps;
 const gameState = {
   lastTime: 0,
   accumulator: 0,
+  currentLevel: 1,
   isRunning: true,
   isGameOver: false,
   isLevelComplete: false,
@@ -82,14 +83,34 @@ const monsoonRunoff = {
   criticalThreshold: 0.88,
 };
 
-const LEVEL_1 = {
-  name: 'Level 1: Calm Paddy Sluice',
-  dockY: 265,
-  dockX: 480,
-  objectives: {
-    reachedCapstan: false,
-    crankedOnce: false,
-    bargeDocked: false,
+const LEVEL_CONFIGS = {
+  1: {
+    name: 'Level 1: Calm Paddy Sluice',
+    dockY: 265,
+    baseVy: 14,
+    surgeAmplitude: 6,
+    riseRate: 0.004,
+    startRunoff: 0.15,
+    lanes: [480],
+    capstans: [{ x: 375, y: 235, fairlead: { x: 446, y: 220 }, chainLength: 160 }],
+    barges: [{ x: 480, y: 418, laneX: 480 }],
+  },
+  2: {
+    name: 'Level 2: Split-Lane Monsoon Sluice',
+    dockY: 265,
+    baseVy: 28,
+    surgeAmplitude: 20,
+    riseRate: 0.012,
+    startRunoff: 0.22,
+    lanes: [410, 550],
+    capstans: [
+      { x: 315, y: 235, fairlead: { x: 378, y: 220 }, chainLength: 165 },
+      { x: 645, y: 235, fairlead: { x: 582, y: 220 }, chainLength: 195 },
+    ],
+    barges: [
+      { x: 410, y: 420, laneX: 410 },
+      { x: 550, y: 450, laneX: 550 },
+    ],
   },
 };
 
@@ -177,46 +198,50 @@ function updatePlayer(dt) {
   player.y = Math.max(205, Math.min(GAME_CONFIG.height - halfH, player.y));
 }
 
-function stepCapstan(direction) {
-  if (!capstan.isPlayerNear) return;
+function stepCapstan(cap, direction) {
+  if (!cap.isPlayerNear) return;
 
-  const nextChain = capstan.chainLength + direction * capstan.chainPerTooth;
+  const nextChain = cap.chainLength + direction * cap.chainPerTooth;
   const clampedChain = Math.max(
-    capstan.minChainLength,
-    Math.min(capstan.maxChainLength, nextChain)
+    cap.minChainLength,
+    Math.min(cap.maxChainLength, nextChain)
   );
 
-  if (clampedChain !== capstan.chainLength) {
-    capstan.chainLength = clampedChain;
-    capstan.targetAngle += direction * capstan.toothAngle;
-    capstan.tension = direction < 0 ? 1 : 0.25;
-    capstan.pawlFlash = 1;
+  if (clampedChain !== cap.chainLength) {
+    cap.chainLength = clampedChain;
+    cap.targetAngle += direction * cap.toothAngle;
+    cap.tension = direction < 0 ? 1 : 0.25;
+    cap.pawlFlash = 1;
     if (direction < 0) {
-      LEVEL_1.objectives.crankedOnce = true;
+      levelObjectives.crankedOnce = true;
     }
   }
 }
 
 function updateCapstan(dt) {
-  const distToPlayer = Math.hypot(player.x - capstan.x, player.y - capstan.y);
-  capstan.isPlayerNear = distToPlayer <= capstan.interactRadius;
-  if (capstan.isPlayerNear) {
-    LEVEL_1.objectives.reachedCapstan = true;
+  for (let i = 0; i < capstans.length; i++) {
+    const cap = capstans[i];
+    const b = barges[i];
+    const distToPlayer = Math.hypot(player.x - cap.x, player.y - cap.y);
+    cap.isPlayerNear = distToPlayer <= cap.interactRadius;
+    if (cap.isPlayerNear) {
+      levelObjectives.reachedCapstan = true;
+    }
+
+    const angleDiff = cap.targetAngle - cap.angle;
+    cap.angle += angleDiff * Math.min(1, dt * 14);
+
+    if (b) {
+      const bowX = b.x;
+      const bowY = b.y - b.height / 2 + 6;
+      const actualDist = Math.hypot(bowX - cap.fairlead.x, bowY - cap.fairlead.y);
+      const stretch = actualDist - cap.chainLength;
+      const targetTension = Math.max(0.1, Math.min(1, 0.5 + stretch / 20));
+      cap.tension += (targetTension - cap.tension) * Math.min(1, dt * 6);
+    }
+
+    cap.pawlFlash = Math.max(0, cap.pawlFlash - dt * 5);
   }
-
-  // Smoothly snap wheel angle toward targetAngle
-  const angleDiff = capstan.targetAngle - capstan.angle;
-  capstan.angle += angleDiff * Math.min(1, dt * 14);
-
-  // Compute physical chain tension from barge pull vs. paid-out chain length
-  const bowX = barge.x;
-  const bowY = barge.y - barge.height / 2 + 6;
-  const actualDist = Math.hypot(bowX - capstan.fairlead.x, bowY - capstan.fairlead.y);
-  const stretch = actualDist - capstan.chainLength;
-  const targetTension = Math.max(0.1, Math.min(1, 0.5 + stretch / 20));
-
-  capstan.tension += (targetTension - capstan.tension) * Math.min(1, dt * 6);
-  capstan.pawlFlash = Math.max(0, capstan.pawlFlash - dt * 5);
 }
 
 function updateWaterCurrent(dt) {
@@ -231,39 +256,41 @@ function updateRunoff(dt) {
 }
 
 function updateBarge(dt) {
-  // Target Y coupled to capstan chain payout from the fairlead
-  const bowOffset = barge.height / 2 - 6;
-  const targetY = capstan.fairlead.y + capstan.chainLength + bowOffset;
-  const displacementY = targetY - barge.y;
+  for (let i = 0; i < barges.length; i++) {
+    const b = barges[i];
+    const cap = capstans[i];
+    if (!cap) continue;
 
-  // Chain pull toward targetY and fairlead X, scaled by tension
-  const tensionFactor = 0.4 + capstan.tension * 0.8;
-  const pullAccelY = (displacementY * tensionFactor * barge.acceleration) / barge.mass;
-  const fairleadPullX = ((480 - barge.x) * (0.6 + capstan.tension * 1.4)) * dt;
+    const bowOffset = b.height / 2 - 6;
+    const targetY = cap.fairlead.y + cap.chainLength + bowOffset;
+    const displacementY = targetY - b.y;
 
-  // Flowing water current pushes barge downstream and laterally
-  const currentAccelX = (waterCurrent.vx * 1.35) / barge.mass;
-  const currentAccelY = (waterCurrent.vy * 0.45) / barge.mass;
+    const tensionFactor = 0.4 + cap.tension * 0.8;
+    const pullAccelY = (displacementY * tensionFactor * b.acceleration) / b.mass;
+    const fairleadPullX = ((b.laneX - b.x) * (0.6 + cap.tension * 1.4)) * dt;
 
-  barge.vy += (pullAccelY + currentAccelY) * dt;
-  barge.vy *= Math.pow(barge.drag, dt * 60);
+    const currentAccelX = (waterCurrent.vx * 1.35) / b.mass;
+    const currentAccelY = (waterCurrent.vy * 0.45) / b.mass;
 
-  barge.vx += currentAccelX * dt + fairleadPullX;
-  barge.vx *= Math.pow(barge.drag, dt * 60);
+    b.vy += (pullAccelY + currentAccelY) * dt;
+    b.vy *= Math.pow(b.drag, dt * 60);
 
-  // Clamp to maxSpeed for gradual, heavy movement
-  const speed = Math.hypot(barge.vx, barge.vy);
-  if (speed > barge.maxSpeed) {
-    const scale = barge.maxSpeed / speed;
-    barge.vx *= scale;
-    barge.vy *= scale;
+    b.vx += currentAccelX * dt + fairleadPullX;
+    b.vx *= Math.pow(b.drag, dt * 60);
+
+    const speed = Math.hypot(b.vx, b.vy);
+    if (speed > b.maxSpeed) {
+      const scale = b.maxSpeed / speed;
+      b.vx *= scale;
+      b.vy *= scale;
+    }
+
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+
+    // Keep barge within its sluice lane banks
+    b.x = Math.max(b.laneX - 34, Math.min(b.laneX + 34, b.x));
   }
-
-  barge.x += barge.vx * dt;
-  barge.y += barge.vy * dt;
-
-  // Keep barge within sluice channel banks
-  barge.x = Math.max(438, Math.min(522, barge.x));
 }
 
 function updateMirrors(dt) {
@@ -315,26 +342,67 @@ function triggerGameOver(reason) {
   gameState.failReason = reason;
 }
 
-function resetGame() {
+let capstans = [];
+let barges = [];
+
+const levelObjectives = {
+  reachedCapstan: false,
+  crankedOnce: false,
+  bargesDocked: 0,
+};
+
+function loadLevel(levelNum) {
+  const cfg = LEVEL_CONFIGS[levelNum] || LEVEL_CONFIGS[1];
+  gameState.currentLevel = levelNum;
+
   player.x = 240;
   player.y = 455;
   player.vx = 0;
   player.vy = 0;
 
-  barge.x = 480;
-  barge.y = 418;
-  barge.vx = 0;
-  barge.vy = 0;
+  capstans = cfg.capstans.map((c) => ({
+    x: c.x,
+    y: c.y,
+    radius: 24,
+    angle: 0,
+    targetAngle: 0,
+    teeth: 12,
+    toothAngle: (Math.PI * 2) / 12,
+    chainPerTooth: 18,
+    chainLength: c.chainLength,
+    minChainLength: 45,
+    maxChainLength: 290,
+    fairlead: { ...c.fairlead },
+    interactRadius: 56,
+    isPlayerNear: false,
+    tension: 0.65,
+    pawlFlash: 0,
+  }));
 
-  capstan.chainLength = 160;
-  capstan.angle = 0;
-  capstan.targetAngle = 0;
-  capstan.tension = 0.65;
+  barges = cfg.barges.map((b) => ({
+    x: b.x,
+    y: b.y,
+    laneX: b.laneX,
+    width: 44,
+    height: 76,
+    vx: 0,
+    vy: 0,
+    maxSpeed: 55,
+    acceleration: 28,
+    drag: 0.94,
+    mass: 4.5,
+    driftSpeed: cfg.baseVy,
+  }));
 
-  monsoonRunoff.level = 0.15;
-  LEVEL_1.objectives.reachedCapstan = false;
-  LEVEL_1.objectives.crankedOnce = false;
-  LEVEL_1.objectives.bargeDocked = false;
+  waterCurrent.baseVy = cfg.baseVy;
+  waterCurrent.surgeAmplitude = cfg.surgeAmplitude;
+  monsoonRunoff.level = cfg.startRunoff;
+  monsoonRunoff.riseRate = cfg.riseRate;
+
+  levelObjectives.reachedCapstan = false;
+  levelObjectives.crankedOnce = false;
+  levelObjectives.bargesDocked = 0;
+
   gameState.isGameOver = false;
   gameState.isLevelComplete = false;
   gameState.isRunning = true;
@@ -370,17 +438,25 @@ function checkCollisions() {
     }
   }
 
-  // Check if barge is lost over the lower sluiceway during critical runoff
-  if (barge.y + barge.height / 2 >= GAME_CONFIG.height - 6) {
-    triggerGameOver('The heavy barge was lost to the flood!');
-    return;
+  // Check if any barge is lost over the lower sluiceway during critical runoff
+  for (const b of barges) {
+    if (b.y + b.height / 2 >= GAME_CONFIG.height - 6) {
+      triggerGameOver('A heavy barge was lost to the flood!');
+      return;
+    }
   }
 
-  // Level 1 win condition: barge hauled and aligned inside the upstream dock zone
-  const inDockY = barge.y <= LEVEL_1.dockY;
-  const inDockX = Math.abs(barge.x - LEVEL_1.dockX) <= 24;
-  if (inDockY && inDockX) {
-    LEVEL_1.objectives.bargeDocked = true;
+  // Win condition: all barges hauled and aligned inside their upstream dock zones
+  const cfg = LEVEL_CONFIGS[gameState.currentLevel];
+  let dockedCount = 0;
+  for (const b of barges) {
+    if (b.y <= cfg.dockY && Math.abs(b.x - b.laneX) <= 24) {
+      dockedCount++;
+    }
+  }
+  levelObjectives.bargesDocked = dockedCount;
+
+  if (dockedCount === barges.length) {
     gameState.isLevelComplete = true;
     gameState.isRunning = false;
   }
@@ -556,13 +632,20 @@ function drawRiceStalks(startY, bandHeight, seed) {
 }
 
 function drawSluiceChannel() {
-  // Stone/muddy banks of the central sluiceway
+  const cfg = LEVEL_CONFIGS[gameState.currentLevel];
+  const isSplit = cfg.lanes.length > 1;
+  const channelLeftTop = isSplit ? 360 : 435;
+  const channelRightTop = isSplit ? 600 : 525;
+  const channelLeftBot = isSplit ? 330 : 395;
+  const channelRightBot = isSplit ? 630 : 565;
+
+  // Stone/muddy banks of the sluiceway
   ctx.fillStyle = '#4e3b2b';
   ctx.beginPath();
-  ctx.moveTo(435, 200);
-  ctx.lineTo(525, 200);
-  ctx.lineTo(565, 540);
-  ctx.lineTo(395, 540);
+  ctx.moveTo(channelLeftTop, 200);
+  ctx.lineTo(channelRightTop, 200);
+  ctx.lineTo(channelRightBot, 540);
+  ctx.lineTo(channelLeftBot, 540);
   ctx.closePath();
   ctx.fill();
 
@@ -572,44 +655,52 @@ function drawSluiceChannel() {
   waterGrad.addColorStop(1, '#2f6f82');
   ctx.fillStyle = waterGrad;
   ctx.beginPath();
-  ctx.moveTo(448, 200);
-  ctx.lineTo(512, 200);
-  ctx.lineTo(548, 540);
-  ctx.lineTo(412, 540);
+  ctx.moveTo(channelLeftTop + 13, 200);
+  ctx.lineTo(channelRightTop - 13, 200);
+  ctx.lineTo(channelRightBot - 17, 540);
+  ctx.lineTo(channelLeftBot + 17, 540);
   ctx.closePath();
   ctx.fill();
+
+  // Central stone pier divider for Level 2 split lanes
+  if (isSplit) {
+    ctx.fillStyle = '#4e3b2b';
+    ctx.fillRect(468, 200, 24, 340);
+    ctx.fillStyle = '#6b5340';
+    ctx.fillRect(472, 200, 16, 340);
+  }
 
   // Animated flowing water streaks angled with current direction
   ctx.strokeStyle = 'rgba(205, 240, 248, 0.45)';
   ctx.lineWidth = 2;
   const driftX = (waterCurrent.vx / 24) * 6;
-  for (let i = 0; i < 14; i++) {
-    const progress = ((gameState.time * 0.65 + i / 14) % 1);
-    const y = 205 + progress * 330;
-    const halfWidth = 30 + progress * 34;
-    const offset = Math.sin(i * 2.3) * (halfWidth * 0.55);
+  for (const laneX of cfg.lanes) {
+    for (let i = 0; i < 10; i++) {
+      const progress = ((gameState.time * 0.65 + i / 10) % 1);
+      const y = 205 + progress * 330;
+      const offset = Math.sin(i * 2.3) * 20;
 
-    ctx.beginPath();
-    ctx.moveTo(480 + offset, y);
-    ctx.lineTo(480 + offset * 1.04 + driftX, y + 18);
-    ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(laneX + offset, y);
+      ctx.lineTo(laneX + offset * 1.04 + driftX, y + 18);
+      ctx.stroke();
+    }
+
+    // Sluice gates & upstream dock target zone per lane
+    drawSluiceGate(laneX, 265, 68);
+    drawSluiceGate(laneX, 335, 76);
+    drawSluiceGate(laneX, 415, 84);
+
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(laneX - 34, 212, 68, 48);
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(52, 211, 153, 0.85)';
+    ctx.font = '10px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('DOCK', laneX, 222);
   }
-
-  // Sluice gates at terrace drops
-  drawSluiceGate(480, 265, 72);
-  drawSluiceGate(480, 335, 86);
-  drawSluiceGate(480, 415, 102);
-
-  // Upstream dock target zone for Level 1
-  ctx.strokeStyle = 'rgba(52, 211, 153, 0.75)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([6, 4]);
-  ctx.strokeRect(444, 212, 72, 48);
-  ctx.setLineDash([]);
-  ctx.fillStyle = 'rgba(52, 211, 153, 0.85)';
-  ctx.font = '10px system-ui, -apple-system, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('DOCK', 480, 222);
 }
 
 function drawSluiceGate(centerX, y, width) {
@@ -698,45 +789,42 @@ function drawRipplesAndRain() {
 }
 
 function drawBarge() {
-  const bob = Math.sin(gameState.time * 2.5) * 1.5;
-  const bx = barge.x;
-  const by = barge.y + bob;
-  const hw = barge.width / 2;
-  const hh = barge.height / 2;
+  for (const b of barges) {
+    const bob = Math.sin(gameState.time * 2.5 + b.laneX) * 1.5;
+    const bx = b.x;
+    const by = b.y + bob;
+    const hw = b.width / 2;
+    const hh = b.height / 2;
 
-  // Water wake behind/around barge
-  ctx.fillStyle = 'rgba(215, 245, 255, 0.35)';
-  ctx.beginPath();
-  ctx.ellipse(bx, by - hh - 4, hw * 0.75, 8, 0, 0, Math.PI * 2);
-  ctx.fill();
+    ctx.fillStyle = 'rgba(215, 245, 255, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(bx, by - hh - 4, hw * 0.75, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
 
-  // Barge shadow
-  ctx.fillStyle = 'rgba(10, 20, 25, 0.35)';
-  ctx.fillRect(bx - hw + 4, by - hh + 6, barge.width, barge.height);
+    ctx.fillStyle = 'rgba(10, 20, 25, 0.35)';
+    ctx.fillRect(bx - hw + 4, by - hh + 6, b.width, b.height);
 
-  // Wooden hull
-  ctx.fillStyle = '#5a3921';
-  ctx.beginPath();
-  ctx.moveTo(bx - hw + 6, by - hh);
-  ctx.lineTo(bx + hw - 6, by - hh);
-  ctx.lineTo(bx + hw, by - hh + 12);
-  ctx.lineTo(bx + hw, by + hh - 12);
-  ctx.lineTo(bx + hw - 6, by + hh);
-  ctx.lineTo(bx - hw + 6, by + hh);
-  ctx.lineTo(bx - hw, by + hh - 12);
-  ctx.lineTo(bx - hw, by - hh + 12);
-  ctx.closePath();
-  ctx.fill();
+    ctx.fillStyle = '#5a3921';
+    ctx.beginPath();
+    ctx.moveTo(bx - hw + 6, by - hh);
+    ctx.lineTo(bx + hw - 6, by - hh);
+    ctx.lineTo(bx + hw, by - hh + 12);
+    ctx.lineTo(bx + hw, by + hh - 12);
+    ctx.lineTo(bx + hw - 6, by + hh);
+    ctx.lineTo(bx - hw + 6, by + hh);
+    ctx.lineTo(bx - hw, by + hh - 12);
+    ctx.lineTo(bx - hw, by - hh + 12);
+    ctx.closePath();
+    ctx.fill();
 
-  // Deck planks
-  ctx.fillStyle = '#7b5132';
-  ctx.fillRect(bx - hw + 5, by - hh + 8, barge.width - 10, barge.height - 16);
+    ctx.fillStyle = '#7b5132';
+    ctx.fillRect(bx - hw + 5, by - hh + 8, b.width - 10, b.height - 16);
 
-  // Cargo crates
-  ctx.fillStyle = '#a47548';
-  ctx.fillRect(bx - 12, by - 16, 24, 18);
-  ctx.fillStyle = '#8b5e34';
-  ctx.fillRect(bx - 10, by + 6, 20, 14);
+    ctx.fillStyle = '#a47548';
+    ctx.fillRect(bx - 12, by - 16, 24, 18);
+    ctx.fillStyle = '#8b5e34';
+    ctx.fillRect(bx - 10, by + 6, 20, 14);
+  }
 }
 
 function drawPlayer() {
@@ -776,26 +864,28 @@ function drawPlayer() {
 }
 
 function drawAnchorChain() {
-  const bowX = barge.x;
-  const bowY = barge.y - barge.height / 2 + 6;
-  const fl = capstan.fairlead;
-  const linkPhase = (capstan.angle / (Math.PI * 2)) * 4;
+  for (let i = 0; i < capstans.length; i++) {
+    const cap = capstans[i];
+    const b = barges[i];
+    if (!b) continue;
 
-  // Draw chain from capstan drum to fairlead pulley
-  drawChainSegment(capstan.x, capstan.y, fl.x, fl.y, 0, capstan.tension, linkPhase);
+    const bowX = b.x;
+    const bowY = b.y - b.height / 2 + 6;
+    const fl = cap.fairlead;
+    const linkPhase = (cap.angle / (Math.PI * 2)) * 4;
 
-  // Draw chain from fairlead pulley down to barge bow (sagging when slack)
-  const sag = (1 - capstan.tension) * 16;
-  drawChainSegment(fl.x, fl.y, bowX, bowY, sag, capstan.tension, linkPhase);
+    drawChainSegment(cap.x, cap.y, fl.x, fl.y, 0, cap.tension, linkPhase);
+    const sag = (1 - cap.tension) * 16;
+    drawChainSegment(fl.x, fl.y, bowX, bowY, sag, cap.tension, linkPhase);
 
-  // Fairlead iron ring/pulley on sluice bank
-  ctx.fillStyle = '#374151';
-  ctx.beginPath();
-  ctx.arc(fl.x, fl.y, 5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = capstan.tension > 0.75 ? '#fbbf24' : '#9ca3af';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
+    ctx.fillStyle = '#374151';
+    ctx.beginPath();
+    ctx.arc(fl.x, fl.y, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = cap.tension > 0.75 ? '#fbbf24' : '#9ca3af';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
 }
 
 function drawChainSegment(x1, y1, x2, y2, sag, tension, linkPhase) {
@@ -830,81 +920,75 @@ function drawChainSegment(x1, y1, x2, y2, sag, tension, linkPhase) {
 }
 
 function drawCapstan() {
-  const { x, y, radius, angle } = capstan;
+  for (const cap of capstans) {
+    const { x, y, radius, angle } = cap;
 
-  // Stone/timber base platform
-  ctx.fillStyle = '#4b382a';
-  ctx.beginPath();
-  ctx.arc(x, y, radius + 6, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Outer rotating wooden wheel
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(angle);
-
-  ctx.fillStyle = '#6b4528';
-  ctx.beginPath();
-  ctx.arc(0, 0, radius, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = '#3b2618';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-
-  // Capstan spokes & handles
-  ctx.strokeStyle = '#8b5e34';
-  ctx.lineWidth = 4;
-  for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 2;
+    ctx.fillStyle = '#4b382a';
     ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * -radius, Math.sin(a) * -radius);
-    ctx.lineTo(Math.cos(a) * radius, Math.sin(a) * radius);
-    ctx.stroke();
-
-    // Handle pegs
-    ctx.fillStyle = '#d4a373';
-    ctx.beginPath();
-    ctx.arc(Math.cos(a) * (radius - 2), Math.sin(a) * (radius - 2), 3.5, 0, Math.PI * 2);
+    ctx.arc(x, y, radius + 6, 0, Math.PI * 2);
     ctx.fill();
-  }
 
-  // Center iron hub
-  ctx.fillStyle = '#374151';
-  ctx.beginPath();
-  ctx.arc(0, 0, 7, 0, Math.PI * 2);
-  ctx.fill();
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
 
-  ctx.restore();
-
-  // Ratchet pawl on the rim
-  const pawlKick = capstan.pawlFlash * 0.28;
-  ctx.save();
-  ctx.translate(x - radius - 4, y - 8);
-  ctx.rotate(-pawlKick);
-  ctx.fillStyle = capstan.pawlFlash > 0.1 ? '#fbbf24' : '#9ca3af';
-  ctx.fillRect(0, -3, 12, 6);
-  ctx.restore();
-
-  // Pulsing target ring around capstan until player reaches it
-  if (!LEVEL_1.objectives.reachedCapstan) {
-    const pulse = (Math.sin(gameState.time * 4) + 1) * 0.5;
-    ctx.strokeStyle = `rgba(52, 211, 153, ${0.4 + pulse * 0.5})`;
-    ctx.lineWidth = 2;
+    ctx.fillStyle = '#6b4528';
     ctx.beginPath();
-    ctx.arc(x, y, radius + 12 + pulse * 6, 0, Math.PI * 2);
-    ctx.stroke();
-  }
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
 
-  // Interaction prompt when player is nearby
-  if (capstan.isPlayerNear) {
-    ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
-    ctx.fillRect(x - 96, y - radius - 32, 192, 22);
-    ctx.fillStyle = '#f9fafb';
-    ctx.font = '11px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('[E / L-Click] Crank  [Q / R-Click] Slacken', x, y - radius - 21);
+    ctx.strokeStyle = '#3b2618';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.strokeStyle = '#8b5e34';
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * -radius, Math.sin(a) * -radius);
+      ctx.lineTo(Math.cos(a) * radius, Math.sin(a) * radius);
+      ctx.stroke();
+
+      ctx.fillStyle = '#d4a373';
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * (radius - 2), Math.sin(a) * (radius - 2), 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#374151';
+    ctx.beginPath();
+    ctx.arc(0, 0, 7, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+
+    const pawlKick = cap.pawlFlash * 0.28;
+    ctx.save();
+    ctx.translate(x - radius - 4, y - 8);
+    ctx.rotate(-pawlKick);
+    ctx.fillStyle = cap.pawlFlash > 0.1 ? '#fbbf24' : '#9ca3af';
+    ctx.fillRect(0, -3, 12, 6);
+    ctx.restore();
+
+    if (!levelObjectives.reachedCapstan) {
+      const pulse = (Math.sin(gameState.time * 4) + 1) * 0.5;
+      ctx.strokeStyle = `rgba(52, 211, 153, ${0.4 + pulse * 0.5})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, radius + 12 + pulse * 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (cap.isPlayerNear) {
+      ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
+      ctx.fillRect(x - 96, y - radius - 32, 192, 22);
+      ctx.fillStyle = '#f9fafb';
+      ctx.font = '11px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('[E / L-Click] Crank  [Q / R-Click] Slacken', x, y - radius - 21);
+    }
   }
 }
 
@@ -1066,25 +1150,26 @@ function drawGameOverOverlay() {
 }
 
 function drawLevelHUD() {
-  const obj = LEVEL_1.objectives;
-  const distRemaining = Math.max(0, Math.round(barge.y - LEVEL_1.dockY));
+  const cfg = LEVEL_CONFIGS[gameState.currentLevel];
+  const obj = levelObjectives;
+  const allDocked = obj.bargesDocked === barges.length;
 
   ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
-  ctx.fillRect(16, 16, 330, 86);
+  ctx.fillRect(16, 16, 340, 86);
   ctx.strokeStyle = '#374151';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(16, 16, 330, 86);
+  ctx.strokeRect(16, 16, 340, 86);
 
   ctx.fillStyle = '#34d399';
   ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(LEVEL_1.name, 26, 30);
+  ctx.fillText(cfg.name, 26, 30);
 
   const steps = [
     { done: obj.reachedCapstan, text: '1. Reach capstan [WASD / Arrows]' },
     { done: obj.crankedOnce, text: '2. Crank capstan [E / Left-Click]' },
-    { done: obj.bargeDocked, text: `3. Dock barge (${distRemaining}m to DOCK)` },
+    { done: allDocked, text: `3. Dock barges (${obj.bargesDocked}/${barges.length} in DOCK)` },
   ];
 
   ctx.font = '11px system-ui, -apple-system, sans-serif';
@@ -1107,13 +1192,22 @@ function drawLevelCompleteOverlay() {
   ctx.textBaseline = 'middle';
   ctx.fillText('BARGE DOCKED!', GAME_CONFIG.width / 2, GAME_CONFIG.height / 2 - 28);
 
+  const hasNext = gameState.currentLevel < 2;
   ctx.fillStyle = '#f9fafb';
   ctx.font = '18px system-ui, -apple-system, sans-serif';
-  ctx.fillText('Level 1 Complete — Sluiceway Secured', GAME_CONFIG.width / 2, GAME_CONFIG.height / 2 + 8);
+  ctx.fillText(
+    hasNext ? 'Level 1 Complete — Advancing to Split-Lane Sluice' : 'Level 2 Complete — All Barges Secured!',
+    GAME_CONFIG.width / 2,
+    GAME_CONFIG.height / 2 + 8
+  );
 
   ctx.fillStyle = '#9ca3af';
   ctx.font = '14px system-ui, -apple-system, sans-serif';
-  ctx.fillText('Press [Space] or Click to Play Again', GAME_CONFIG.width / 2, GAME_CONFIG.height / 2 + 44);
+  ctx.fillText(
+    hasNext ? 'Press [Space] or Click for Level 2' : 'Press [Space] or Click to Replay Level 1',
+    GAME_CONFIG.width / 2,
+    GAME_CONFIG.height / 2 + 44
+  );
 }
 
 function draw() {
@@ -1164,16 +1258,27 @@ function getCanvasCoords(clientX, clientY) {
 
 function init() {
   configureCanvas();
+  loadLevel(1);
   window.addEventListener('resize', configureCanvas);
   window.addEventListener('keydown', (e) => {
     keys[e.code] = true;
-    if ((gameState.isGameOver || gameState.isLevelComplete) && e.code === 'Space') {
-      resetGame();
+    if (gameState.isGameOver && e.code === 'Space') {
+      loadLevel(gameState.currentLevel);
+      return;
+    }
+    if (gameState.isLevelComplete && e.code === 'Space') {
+      loadLevel(gameState.currentLevel < 2 ? 2 : 1);
       return;
     }
     if (!e.repeat) {
-      if (e.code === 'KeyE') stepCapstan(-1);
-      if (e.code === 'KeyQ') stepCapstan(1);
+      if (e.code === 'KeyE') {
+        const nearCap = capstans.find((c) => c.isPlayerNear);
+        if (nearCap) stepCapstan(nearCap, -1);
+      }
+      if (e.code === 'KeyQ') {
+        const nearCap = capstans.find((c) => c.isPlayerNear);
+        if (nearCap) stepCapstan(nearCap, 1);
+      }
       if (e.code === 'KeyR') {
         const nearMirror = mirrors.find((m) => m.isPlayerNear);
         if (nearMirror) rotateMirror(nearMirror, 1);
@@ -1196,16 +1301,21 @@ function init() {
   });
 
   canvas.addEventListener('mousedown', (e) => {
-    if (gameState.isGameOver || gameState.isLevelComplete) {
-      resetGame();
+    if (gameState.isGameOver) {
+      loadLevel(gameState.currentLevel);
+      return;
+    }
+    if (gameState.isLevelComplete) {
+      loadLevel(gameState.currentLevel < 2 ? 2 : 1);
       return;
     }
     const pos = getCanvasCoords(e.clientX, e.clientY);
-    const distToCapstan = Math.hypot(pos.x - capstan.x, pos.y - capstan.y);
-    if (distToCapstan <= capstan.radius + 16) {
-      if (e.button === 0) stepCapstan(-1);
-      if (e.button === 2) stepCapstan(1);
-      return;
+    for (const cap of capstans) {
+      if (Math.hypot(pos.x - cap.x, pos.y - cap.y) <= cap.radius + 16) {
+        if (e.button === 0) stepCapstan(cap, -1);
+        if (e.button === 2) stepCapstan(cap, 1);
+        return;
+      }
     }
 
     for (const m of mirrors) {
@@ -1225,9 +1335,10 @@ function init() {
   });
 
   canvas.addEventListener('wheel', (e) => {
-    if (!capstan.isPlayerNear) return;
+    const nearCap = capstans.find((c) => c.isPlayerNear);
+    if (!nearCap) return;
     e.preventDefault();
-    stepCapstan(e.deltaY < 0 ? -1 : 1);
+    stepCapstan(nearCap, e.deltaY < 0 ? -1 : 1);
   }, { passive: false });
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
