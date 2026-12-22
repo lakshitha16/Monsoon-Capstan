@@ -72,6 +72,13 @@ const waterCurrent = {
   surgeAmplitude: 16,
 };
 
+const monsoonRunoff = {
+  level: 0.25, // 0.0 (low) to 1.0 (overflow)
+  riseRate: 0.018,
+  warningThreshold: 0.7,
+  criticalThreshold: 0.88,
+};
+
 const mirrors = [
   { x: 210, y: 300, angle: -0.4, targetAngle: -0.4, isPlayerNear: false, isHovered: false, activeFlash: 0 },
   { x: 720, y: 305, angle: 0.6, targetAngle: 0.6, isPlayerNear: false, isHovered: false, activeFlash: 0 },
@@ -194,8 +201,13 @@ function updateCapstan(dt) {
 
 function updateWaterCurrent(dt) {
   // Monsoon current surges downstream and shifts laterally across the sluiceway
-  waterCurrent.vx = Math.sin(gameState.time * 0.85) * waterCurrent.surgeAmplitude;
-  waterCurrent.vy = waterCurrent.baseVy + Math.sin(gameState.time * 1.4) * 8;
+  const runoffBoost = 1 + monsoonRunoff.level * 0.85;
+  waterCurrent.vx = Math.sin(gameState.time * 0.85) * waterCurrent.surgeAmplitude * runoffBoost;
+  waterCurrent.vy = (waterCurrent.baseVy + Math.sin(gameState.time * 1.4) * 8) * runoffBoost;
+}
+
+function updateRunoff(dt) {
+  monsoonRunoff.level = Math.min(1, monsoonRunoff.level + monsoonRunoff.riseRate * dt);
 }
 
 function updateBarge(dt) {
@@ -271,6 +283,7 @@ function updateSwitches(dt) {
 function update(dt) {
   gameState.time += dt;
 
+  updateRunoff(dt);
   updateWaterCurrent(dt);
   updatePlayer(dt);
   updateCapstan(dt);
@@ -388,13 +401,24 @@ function drawTerraces() {
     ctx.fillStyle = t.color;
     ctx.fillRect(0, t.y, GAME_CONFIG.width, t.h);
 
-    // Subtle flooded water sheen on paddy
-    ctx.fillStyle = 'rgba(110, 175, 190, 0.18)';
+    // Subtle flooded water sheen on paddy (intensifies as runoff rises)
+    const sheenAlpha = 0.14 + monsoonRunoff.level * 0.28;
+    ctx.fillStyle = `rgba(110, 175, 190, ${sheenAlpha.toFixed(2)})`;
     ctx.fillRect(0, t.y + 8, GAME_CONFIG.width, t.h - 14);
 
     // Earthen terrace bund (muddy ridge)
     ctx.fillStyle = t.bund;
     ctx.fillRect(0, t.y, GAME_CONFIG.width, 10);
+
+    // Pulsing overflow crest warning along terrace bunds
+    if (monsoonRunoff.level >= monsoonRunoff.warningThreshold) {
+      const pulse = (Math.sin(gameState.time * 6) + 1) * 0.5;
+      const isCrit = monsoonRunoff.level >= monsoonRunoff.criticalThreshold;
+      ctx.fillStyle = isCrit
+        ? `rgba(239, 68, 68, ${0.25 + pulse * 0.45})`
+        : `rgba(245, 158, 11, ${0.2 + pulse * 0.35})`;
+      ctx.fillRect(0, t.y + 8, GAME_CONFIG.width, 4);
+    }
 
     // Grassy edge along bund
     ctx.fillStyle = '#5da349';
@@ -840,6 +864,48 @@ function drawSwitches() {
   }
 }
 
+function drawRunoffIndicators() {
+  const x = GAME_CONFIG.width - 196;
+  const y = 16;
+  const w = 180;
+  const h = 44;
+
+  // Panel background
+  ctx.fillStyle = 'rgba(17, 24, 39, 0.8)';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = '#374151';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x, y, w, h);
+
+  const pct = Math.round(monsoonRunoff.level * 100);
+  const isWarning = monsoonRunoff.level >= monsoonRunoff.warningThreshold;
+  const isCritical = monsoonRunoff.level >= monsoonRunoff.criticalThreshold;
+
+  // Label
+  ctx.fillStyle = isCritical ? '#fca5a5' : isWarning ? '#fde68a' : '#e5e7eb';
+  ctx.font = '11px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const statusText = isCritical
+    ? `OVERFLOW IMMINENT (${pct}%)`
+    : isWarning
+      ? `APPROACHING OVERFLOW (${pct}%)`
+      : `Monsoon Runoff: ${pct}%`;
+  ctx.fillText(statusText, x + 8, y + 14);
+
+  // Progress bar
+  const barX = x + 8;
+  const barY = y + 26;
+  const barW = w - 16;
+  const barH = 10;
+
+  ctx.fillStyle = '#1f2937';
+  ctx.fillRect(barX, barY, barW, barH);
+
+  ctx.fillStyle = isCritical ? '#ef4444' : isWarning ? '#f59e0b' : '#38bdf8';
+  ctx.fillRect(barX, barY, barW * monsoonRunoff.level, barH);
+}
+
 function draw() {
   drawSkyAndHills();
   drawTerraces();
@@ -852,6 +918,7 @@ function draw() {
   drawSwitches();
   drawPlayer();
   drawRipplesAndRain();
+  drawRunoffIndicators();
 }
 
 function gameLoop(timestamp) {
