@@ -80,8 +80,14 @@ const mirrors = [
 
 const MIRROR_CONFIG = {
   interactRadius: 48,
-  stepAngle: Math.PI / 6,
+  stepAngle: Math.PI / 4, // 45 degrees per toggle
 };
+
+const switches = [
+  { x: 170, y: 312, mirrorIndex: 0, isOn: false, leverAngle: -0.5, isPlayerNear: false },
+  { x: 760, y: 316, mirrorIndex: 1, isOn: false, leverAngle: -0.5, isPlayerNear: false },
+  { x: 600, y: 468, mirrorIndex: 2, isOn: false, leverAngle: -0.5, isPlayerNear: false },
+];
 
 // Monsoon rain particles
 const rainDrops = Array.from({ length: 140 }, () => ({
@@ -244,6 +250,24 @@ function rotateMirror(mirror, direction) {
   mirror.activeFlash = 1;
 }
 
+function toggleSwitch(sw) {
+  sw.isOn = !sw.isOn;
+  const mirror = mirrors[sw.mirrorIndex];
+  if (mirror) {
+    rotateMirror(mirror, 1);
+  }
+}
+
+function updateSwitches(dt) {
+  for (const sw of switches) {
+    const dist = Math.hypot(player.x - sw.x, player.y - sw.y);
+    sw.isPlayerNear = dist <= 44;
+
+    const targetLever = sw.isOn ? 0.5 : -0.5;
+    sw.leverAngle += (targetLever - sw.leverAngle) * Math.min(1, dt * 12);
+  }
+}
+
 function update(dt) {
   gameState.time += dt;
 
@@ -252,6 +276,7 @@ function update(dt) {
   updateCapstan(dt);
   updateBarge(dt);
   updateMirrors(dt);
+  updateSwitches(dt);
 
   // Drift clouds
   for (const cloud of clouds) {
@@ -780,6 +805,41 @@ function drawMirrors() {
   }
 }
 
+function drawSwitches() {
+  for (const sw of switches) {
+    // Switch base
+    ctx.fillStyle = '#374151';
+    ctx.fillRect(sw.x - 8, sw.y - 4, 16, 10);
+
+    // Animated lever arm
+    ctx.save();
+    ctx.translate(sw.x, sw.y - 2);
+    ctx.rotate(sw.leverAngle);
+    ctx.strokeStyle = '#9ca3af';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -16);
+    ctx.stroke();
+
+    ctx.fillStyle = sw.isOn ? '#34d399' : '#f87171';
+    ctx.beginPath();
+    ctx.arc(0, -16, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (sw.isPlayerNear) {
+      ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
+      ctx.fillRect(sw.x - 48, sw.y - 36, 96, 18);
+      ctx.fillStyle = '#f9fafb';
+      ctx.font = '11px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('[F] Toggle Switch', sw.x, sw.y - 27);
+    }
+  }
+}
+
 function draw() {
   drawSkyAndHills();
   drawTerraces();
@@ -789,6 +849,7 @@ function draw() {
   drawCapstan();
   drawMuddyPathwaysAndBridges();
   drawMirrors();
+  drawSwitches();
   drawPlayer();
   drawRipplesAndRain();
 }
@@ -833,6 +894,10 @@ function init() {
         const nearMirror = mirrors.find((m) => m.isPlayerNear);
         if (nearMirror) rotateMirror(nearMirror, 1);
       }
+      if (e.code === 'KeyF') {
+        const nearSwitch = switches.find((s) => s.isPlayerNear);
+        if (nearSwitch) toggleSwitch(nearSwitch);
+      }
     }
   });
   window.addEventListener('keyup', (e) => {
@@ -859,6 +924,13 @@ function init() {
       if (Math.hypot(pos.x - m.x, pos.y - m.y) <= 24) {
         if (e.button === 0) rotateMirror(m, 1);
         if (e.button === 2) rotateMirror(m, -1);
+        break;
+      }
+    }
+
+    for (const sw of switches) {
+      if (Math.hypot(pos.x - sw.x, pos.y - sw.y) <= 22) {
+        if (e.button === 0) toggleSwitch(sw);
         break;
       }
     }
