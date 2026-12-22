@@ -1200,7 +1200,7 @@ function drawLevelHUD() {
   ctx.font = '11px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(
-    'Move: WASD / Arrows  |  Capstan: E / L-Click (Crank), Q / R-Click (Slacken)  |  Mirrors: R / Click  |  Switches: F',
+    'Move: WASD/Arrows | Capstan: E/L-Click, Q/R-Click | Mirrors: R/Click | Switch: F | Restart: Backspace',
     GAME_CONFIG.width / 2,
     GAME_CONFIG.height - 12
   );
@@ -1288,6 +1288,11 @@ function init() {
   window.addEventListener('resize', configureCanvas);
   window.addEventListener('keydown', (e) => {
     keys[e.code] = true;
+    if (e.code === 'Backspace') {
+      e.preventDefault();
+      loadLevel(gameState.currentLevel);
+      return;
+    }
     if (gameState.isGameOver && e.code === 'Space') {
       loadLevel(gameState.currentLevel);
       return;
