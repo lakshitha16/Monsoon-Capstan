@@ -16,6 +16,7 @@ const gameState = {
   accumulator: 0,
   isRunning: true,
   isGameOver: false,
+  isLevelComplete: false,
   failReason: '',
   time: 0,
 };
@@ -36,7 +37,7 @@ const player = {
 
 const barge = {
   x: 480,
-  y: 255,
+  y: 418,
   width: 44,
   height: 76,
   vx: 0,
@@ -45,7 +46,7 @@ const barge = {
   acceleration: 28,
   drag: 0.94,
   mass: 4.5,
-  driftSpeed: 18,
+  driftSpeed: 14,
 };
 
 const capstan = {
@@ -57,7 +58,7 @@ const capstan = {
   teeth: 12,
   toothAngle: (Math.PI * 2) / 12,
   chainPerTooth: 18,
-  chainLength: 75,
+  chainLength: 160,
   minChainLength: 45,
   maxChainLength: 290,
   fairlead: { x: 446, y: 220 },
@@ -69,16 +70,22 @@ const capstan = {
 
 const waterCurrent = {
   vx: 0,
-  vy: 24,
-  baseVy: 24,
-  surgeAmplitude: 16,
+  vy: 14,
+  baseVy: 14,
+  surgeAmplitude: 6,
 };
 
 const monsoonRunoff = {
-  level: 0.25, // 0.0 (low) to 1.0 (overflow)
-  riseRate: 0.018,
+  level: 0.15, // Calm starting level for Level 1
+  riseRate: 0.004,
   warningThreshold: 0.7,
   criticalThreshold: 0.88,
+};
+
+const LEVEL_1 = {
+  name: 'Level 1: Calm Paddy Sluice',
+  goalText: 'Walk to the capstan and crank [E / Click] to haul the barge to the dock',
+  dockY: 265,
 };
 
 const mirrors = [
@@ -304,17 +311,18 @@ function resetGame() {
   player.vy = 0;
 
   barge.x = 480;
-  barge.y = 255;
+  barge.y = 418;
   barge.vx = 0;
   barge.vy = 0;
 
-  capstan.chainLength = 75;
+  capstan.chainLength = 160;
   capstan.angle = 0;
   capstan.targetAngle = 0;
   capstan.tension = 0.65;
 
-  monsoonRunoff.level = 0.25;
+  monsoonRunoff.level = 0.15;
   gameState.isGameOver = false;
+  gameState.isLevelComplete = false;
   gameState.isRunning = true;
   gameState.failReason = '';
 }
@@ -351,6 +359,13 @@ function checkCollisions() {
   // Check if barge is lost over the lower sluiceway during critical runoff
   if (barge.y + barge.height / 2 >= GAME_CONFIG.height - 6) {
     triggerGameOver('The heavy barge was lost to the flood!');
+    return;
+  }
+
+  // Level 1 win condition: barge hauled into the upstream dock zone
+  if (barge.y <= LEVEL_1.dockY) {
+    gameState.isLevelComplete = true;
+    gameState.isRunning = false;
   }
 }
 
@@ -567,6 +582,17 @@ function drawSluiceChannel() {
   drawSluiceGate(480, 265, 72);
   drawSluiceGate(480, 335, 86);
   drawSluiceGate(480, 415, 102);
+
+  // Upstream dock target zone for Level 1
+  ctx.strokeStyle = 'rgba(52, 211, 153, 0.75)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 4]);
+  ctx.strokeRect(444, 212, 72, 48);
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(52, 211, 153, 0.85)';
+  ctx.font = '10px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('DOCK', 480, 222);
 }
 
 function drawSluiceGate(centerX, y, width) {
@@ -1002,6 +1028,45 @@ function drawGameOverOverlay() {
   ctx.fillText('Press [Space] or Click to Retry', GAME_CONFIG.width / 2, GAME_CONFIG.height / 2 + 44);
 }
 
+function drawLevelHUD() {
+  ctx.fillStyle = 'rgba(17, 24, 39, 0.8)';
+  ctx.fillRect(16, 16, 360, 48);
+  ctx.strokeStyle = '#374151';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(16, 16, 360, 48);
+
+  ctx.fillStyle = '#34d399';
+  ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(LEVEL_1.name, 26, 31);
+
+  ctx.fillStyle = '#e5e7eb';
+  ctx.font = '11px system-ui, -apple-system, sans-serif';
+  ctx.fillText(LEVEL_1.goalText, 26, 50);
+}
+
+function drawLevelCompleteOverlay() {
+  if (!gameState.isLevelComplete) return;
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+  ctx.fillRect(0, 0, GAME_CONFIG.width, GAME_CONFIG.height);
+
+  ctx.fillStyle = '#34d399';
+  ctx.font = 'bold 32px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('BARGE DOCKED!', GAME_CONFIG.width / 2, GAME_CONFIG.height / 2 - 28);
+
+  ctx.fillStyle = '#f9fafb';
+  ctx.font = '18px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Level 1 Complete — Sluiceway Secured', GAME_CONFIG.width / 2, GAME_CONFIG.height / 2 + 8);
+
+  ctx.fillStyle = '#9ca3af';
+  ctx.font = '14px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Press [Space] or Click to Play Again', GAME_CONFIG.width / 2, GAME_CONFIG.height / 2 + 44);
+}
+
 function draw() {
   drawSkyAndHills();
   drawTerraces();
@@ -1014,8 +1079,10 @@ function draw() {
   drawSwitches();
   drawPlayer();
   drawRipplesAndRain();
+  drawLevelHUD();
   drawRunoffIndicators();
   drawGameOverOverlay();
+  drawLevelCompleteOverlay();
 }
 
 function gameLoop(timestamp) {
@@ -1051,7 +1118,7 @@ function init() {
   window.addEventListener('resize', configureCanvas);
   window.addEventListener('keydown', (e) => {
     keys[e.code] = true;
-    if (gameState.isGameOver && e.code === 'Space') {
+    if ((gameState.isGameOver || gameState.isLevelComplete) && e.code === 'Space') {
       resetGame();
       return;
     }
@@ -1080,7 +1147,7 @@ function init() {
   });
 
   canvas.addEventListener('mousedown', (e) => {
-    if (gameState.isGameOver) {
+    if (gameState.isGameOver || gameState.isLevelComplete) {
       resetGame();
       return;
     }
