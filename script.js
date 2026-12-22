@@ -18,6 +18,34 @@ const gameState = {
   time: 0,
 };
 
+const keys = {};
+
+const player = {
+  x: 240,
+  y: 455,
+  width: 22,
+  height: 30,
+  vx: 0,
+  vy: 0,
+  speed: 170,
+  facing: 1,
+  isMoving: false,
+};
+
+const barge = {
+  x: 480,
+  y: 255,
+  width: 44,
+  height: 76,
+  vx: 0,
+  vy: 0,
+  maxSpeed: 55,
+  acceleration: 28,
+  drag: 0.94,
+  mass: 4.5,
+  driftSpeed: 18,
+};
+
 // Monsoon rain particles
 const rainDrops = Array.from({ length: 140 }, () => ({
   x: Math.random() * GAME_CONFIG.width,
@@ -52,8 +80,67 @@ function configureCanvas() {
   ctx.imageSmoothingEnabled = !GAME_CONFIG.pixelated;
 }
 
+function updatePlayer(dt) {
+  let moveX = 0;
+  let moveY = 0;
+
+  if (keys['ArrowLeft'] || keys['KeyA']) moveX -= 1;
+  if (keys['ArrowRight'] || keys['KeyD']) moveX += 1;
+  if (keys['ArrowUp'] || keys['KeyW']) moveY -= 1;
+  if (keys['ArrowDown'] || keys['KeyS']) moveY += 1;
+
+  if (moveX !== 0 && moveY !== 0) {
+    const inv = 1 / Math.SQRT2;
+    moveX *= inv;
+    moveY *= inv;
+  }
+
+  player.vx = moveX * player.speed;
+  player.vy = moveY * player.speed;
+  player.isMoving = moveX !== 0 || moveY !== 0;
+
+  if (moveX !== 0) {
+    player.facing = moveX > 0 ? 1 : -1;
+  }
+
+  player.x += player.vx * dt;
+  player.y += player.vy * dt;
+
+  // Keep player within canvas bounds
+  const halfW = player.width / 2;
+  const halfH = player.height / 2;
+  player.x = Math.max(halfW, Math.min(GAME_CONFIG.width - halfW, player.x));
+  player.y = Math.max(205, Math.min(GAME_CONFIG.height - halfH, player.y));
+}
+
+function updateBarge(dt) {
+  // Gentle downstream current drift inside the sluice channel
+  barge.vy += (barge.driftSpeed - barge.vy) * (barge.acceleration / barge.mass) * dt;
+  barge.vx *= barge.drag;
+
+  // Clamp to maxSpeed
+  const speed = Math.hypot(barge.vx, barge.vy);
+  if (speed > barge.maxSpeed) {
+    const scale = barge.maxSpeed / speed;
+    barge.vx *= scale;
+    barge.vy *= scale;
+  }
+
+  barge.x += barge.vx * dt;
+  barge.y += barge.vy * dt;
+
+  // Loop barge back to top of sluiceway when it exits the bottom
+  if (barge.y - barge.height / 2 > GAME_CONFIG.height) {
+    barge.y = 200 - barge.height / 2;
+    barge.vy = barge.driftSpeed;
+  }
+}
+
 function update(dt) {
   gameState.time += dt;
+
+  updatePlayer(dt);
+  updateBarge(dt);
 
   // Drift clouds
   for (const cloud of clouds) {
@@ -331,11 +418,91 @@ function drawRipplesAndRain() {
   }
 }
 
+function drawBarge() {
+  const bob = Math.sin(gameState.time * 2.5) * 1.5;
+  const bx = barge.x;
+  const by = barge.y + bob;
+  const hw = barge.width / 2;
+  const hh = barge.height / 2;
+
+  // Water wake behind/around barge
+  ctx.fillStyle = 'rgba(215, 245, 255, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(bx, by - hh - 4, hw * 0.75, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Barge shadow
+  ctx.fillStyle = 'rgba(10, 20, 25, 0.35)';
+  ctx.fillRect(bx - hw + 4, by - hh + 6, barge.width, barge.height);
+
+  // Wooden hull
+  ctx.fillStyle = '#5a3921';
+  ctx.beginPath();
+  ctx.moveTo(bx - hw + 6, by - hh);
+  ctx.lineTo(bx + hw - 6, by - hh);
+  ctx.lineTo(bx + hw, by - hh + 12);
+  ctx.lineTo(bx + hw, by + hh - 12);
+  ctx.lineTo(bx + hw - 6, by + hh);
+  ctx.lineTo(bx - hw + 6, by + hh);
+  ctx.lineTo(bx - hw, by + hh - 12);
+  ctx.lineTo(bx - hw, by - hh + 12);
+  ctx.closePath();
+  ctx.fill();
+
+  // Deck planks
+  ctx.fillStyle = '#7b5132';
+  ctx.fillRect(bx - hw + 5, by - hh + 8, barge.width - 10, barge.height - 16);
+
+  // Cargo crates
+  ctx.fillStyle = '#a47548';
+  ctx.fillRect(bx - 12, by - 16, 24, 18);
+  ctx.fillStyle = '#8b5e34';
+  ctx.fillRect(bx - 10, by + 6, 20, 14);
+}
+
+function drawPlayer() {
+  const bob = player.isMoving ? Math.abs(Math.sin(gameState.time * 12)) * 3 : 0;
+  const px = player.x;
+  const py = player.y - bob;
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(player.x, player.y + player.height / 2, 10, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Body / monsoon raincoat
+  ctx.fillStyle = '#d97706';
+  ctx.fillRect(px - 7, py - 4, 14, 16);
+
+  // Legs
+  ctx.fillStyle = '#1f2937';
+  ctx.fillRect(px - 5, py + 12, 4, 6);
+  ctx.fillRect(px + 1, py + 12, 4, 6);
+
+  // Head
+  ctx.fillStyle = '#fcd34d';
+  ctx.beginPath();
+  ctx.arc(px, py - 8, 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Conical bamboo hat
+  ctx.fillStyle = '#b48a5a';
+  ctx.beginPath();
+  ctx.moveTo(px - 12, py - 9);
+  ctx.lineTo(px + 12, py - 9);
+  ctx.lineTo(px, py - 19);
+  ctx.closePath();
+  ctx.fill();
+}
+
 function draw() {
   drawSkyAndHills();
   drawTerraces();
   drawSluiceChannel();
+  drawBarge();
   drawMuddyPathwaysAndBridges();
+  drawPlayer();
   drawRipplesAndRain();
 }
 
@@ -362,6 +529,12 @@ function gameLoop(timestamp) {
 function init() {
   configureCanvas();
   window.addEventListener('resize', configureCanvas);
+  window.addEventListener('keydown', (e) => {
+    keys[e.code] = true;
+  });
+  window.addEventListener('keyup', (e) => {
+    keys[e.code] = false;
+  });
 
   requestAnimationFrame((timestamp) => {
     gameState.lastTime = timestamp;
