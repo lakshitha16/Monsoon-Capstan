@@ -51,15 +51,18 @@ const capstan = {
   y: 235,
   radius: 24,
   angle: 0,
-  angularVelocity: 0,
-  crankSpeed: 2.6,
+  targetAngle: 0,
+  teeth: 12,
+  toothAngle: (Math.PI * 2) / 12,
+  chainPerTooth: 18,
   chainLength: 75,
   minChainLength: 45,
   maxChainLength: 290,
   fairlead: { x: 446, y: 220 },
   interactRadius: 56,
   isPlayerNear: false,
-  tension: 0,
+  tension: 0.65,
+  pawlFlash: 0,
 };
 
 // Monsoon rain particles
@@ -129,31 +132,34 @@ function updatePlayer(dt) {
   player.y = Math.max(205, Math.min(GAME_CONFIG.height - halfH, player.y));
 }
 
+function stepCapstan(direction) {
+  if (!capstan.isPlayerNear) return;
+
+  const nextChain = capstan.chainLength + direction * capstan.chainPerTooth;
+  const clampedChain = Math.max(
+    capstan.minChainLength,
+    Math.min(capstan.maxChainLength, nextChain)
+  );
+
+  if (clampedChain !== capstan.chainLength) {
+    capstan.chainLength = clampedChain;
+    capstan.targetAngle += direction * capstan.toothAngle;
+    capstan.tension = direction < 0 ? 1 : 0.25;
+    capstan.pawlFlash = 1;
+  }
+}
+
 function updateCapstan(dt) {
   const distToPlayer = Math.hypot(player.x - capstan.x, player.y - capstan.y);
   capstan.isPlayerNear = distToPlayer <= capstan.interactRadius;
 
-  let inputTorque = 0;
-  if (capstan.isPlayerNear) {
-    if (keys['KeyE']) inputTorque -= 1; // Crank in (reel upstream)
-    if (keys['KeyQ']) inputTorque += 1; // Slacken (let out downstream)
-  }
+  // Smoothly snap wheel angle toward targetAngle
+  const angleDiff = capstan.targetAngle - capstan.angle;
+  capstan.angle += angleDiff * Math.min(1, dt * 14);
 
-  if (inputTorque !== 0) {
-    capstan.angularVelocity = inputTorque * capstan.crankSpeed;
-    capstan.tension = inputTorque < 0 ? 1 : 0.25;
-  } else {
-    // Current pulls gently on the chain if not actively cranked
-    capstan.angularVelocity *= 0.88;
-    capstan.tension = 0.65;
-  }
-
-  capstan.angle += capstan.angularVelocity * dt;
-  capstan.chainLength += capstan.angularVelocity * 22 * dt;
-  capstan.chainLength = Math.max(
-    capstan.minChainLength,
-    Math.min(capstan.maxChainLength, capstan.chainLength)
-  );
+  // Relax tension and pawl flash
+  capstan.tension += (0.65 - capstan.tension) * Math.min(1, dt * 4);
+  capstan.pawlFlash = Math.max(0, capstan.pawlFlash - dt * 5);
 }
 
 function updateBarge(dt) {
@@ -637,15 +643,24 @@ function drawCapstan() {
 
   ctx.restore();
 
+  // Ratchet pawl on the rim
+  const pawlKick = capstan.pawlFlash * 0.28;
+  ctx.save();
+  ctx.translate(x - radius - 4, y - 8);
+  ctx.rotate(-pawlKick);
+  ctx.fillStyle = capstan.pawlFlash > 0.1 ? '#fbbf24' : '#9ca3af';
+  ctx.fillRect(0, -3, 12, 6);
+  ctx.restore();
+
   // Interaction prompt when player is nearby
   if (capstan.isPlayerNear) {
-    ctx.fillStyle = 'rgba(17, 24, 39, 0.8)';
-    ctx.fillRect(x - 66, y - radius - 30, 132, 20);
+    ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
+    ctx.fillRect(x - 96, y - radius - 32, 192, 22);
     ctx.fillStyle = '#f9fafb';
-    ctx.font = '12px system-ui, -apple-system, sans-serif';
+    ctx.font = '11px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('[E] Crank  [Q] Slacken', x, y - radius - 20);
+    ctx.fillText('[E / L-Click] Crank  [Q / R-Click] Slacken', x, y - radius - 21);
   }
 }
 
@@ -681,15 +696,44 @@ function gameLoop(timestamp) {
   requestAnimationFrame(gameLoop);
 }
 
+function getCanvasCoords(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((clientX - rect.left) / rect.width) * GAME_CONFIG.width,
+    y: ((clientY - rect.top) / rect.height) * GAME_CONFIG.height,
+  };
+}
+
 function init() {
   configureCanvas();
   window.addEventListener('resize', configureCanvas);
   window.addEventListener('keydown', (e) => {
     keys[e.code] = true;
+    if (!e.repeat) {
+      if (e.code === 'KeyE') stepCapstan(-1);
+      if (e.code === 'KeyQ') stepCapstan(1);
+    }
   });
   window.addEventListener('keyup', (e) => {
     keys[e.code] = false;
   });
+
+  canvas.addEventListener('mousedown', (e) => {
+    const pos = getCanvasCoords(e.clientX, e.clientY);
+    const distToCapstan = Math.hypot(pos.x - capstan.x, pos.y - capstan.y);
+    if (distToCapstan <= capstan.radius + 16) {
+      if (e.button === 0) stepCapstan(-1);
+      if (e.button === 2) stepCapstan(1);
+    }
+  });
+
+  canvas.addEventListener('wheel', (e) => {
+    if (!capstan.isPlayerNear) return;
+    e.preventDefault();
+    stepCapstan(e.deltaY < 0 ? -1 : 1);
+  }, { passive: false });
+
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
   requestAnimationFrame((timestamp) => {
     gameState.lastTime = timestamp;
