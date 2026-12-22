@@ -245,9 +245,14 @@ function updateCapstan(dt) {
 }
 
 function updateWaterCurrent(dt) {
+  // Aligned mirrors (rotated toward the sluiceway) help calm lateral cross-currents
+  const alignedMirrors = mirrors.filter((m) => Math.abs(Math.cos(m.angle)) > 0.7).length;
+  const mirrorRelief = Math.max(0.35, 1 - alignedMirrors * 0.2);
+
   // Monsoon current surges downstream and shifts laterally across the sluiceway
   const runoffBoost = 1 + monsoonRunoff.level * 0.85;
-  waterCurrent.vx = Math.sin(gameState.time * 0.85) * waterCurrent.surgeAmplitude * runoffBoost;
+  const freq = gameState.currentLevel === 2 ? 1.15 : 0.85;
+  waterCurrent.vx = Math.sin(gameState.time * freq) * waterCurrent.surgeAmplitude * runoffBoost * mirrorRelief;
   waterCurrent.vy = (waterCurrent.baseVy + Math.sin(gameState.time * 1.4) * 8) * runoffBoost;
 }
 
