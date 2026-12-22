@@ -65,6 +65,13 @@ const capstan = {
   pawlFlash: 0,
 };
 
+const waterCurrent = {
+  vx: 0,
+  vy: 24,
+  baseVy: 24,
+  surgeAmplitude: 16,
+};
+
 // Monsoon rain particles
 const rainDrops = Array.from({ length: 140 }, () => ({
   x: Math.random() * GAME_CONFIG.width,
@@ -168,23 +175,31 @@ function updateCapstan(dt) {
   capstan.pawlFlash = Math.max(0, capstan.pawlFlash - dt * 5);
 }
 
+function updateWaterCurrent(dt) {
+  // Monsoon current surges downstream and shifts laterally across the sluiceway
+  waterCurrent.vx = Math.sin(gameState.time * 0.85) * waterCurrent.surgeAmplitude;
+  waterCurrent.vy = waterCurrent.baseVy + Math.sin(gameState.time * 1.4) * 8;
+}
+
 function updateBarge(dt) {
   // Target Y coupled to capstan chain payout from the fairlead
   const bowOffset = barge.height / 2 - 6;
   const targetY = capstan.fairlead.y + capstan.chainLength + bowOffset;
-  const displacement = targetY - barge.y;
+  const displacementY = targetY - barge.y;
 
-  // Apply gradual force based on capstan chain tension (upstream) or current drift (downstream)
+  // Chain pull toward targetY and fairlead X, scaled by tension
   const tensionFactor = 0.4 + capstan.tension * 0.8;
-  const pullAccel = (displacement * tensionFactor * barge.acceleration) / barge.mass;
-  const currentAccel = (barge.driftSpeed * 0.15) / barge.mass;
+  const pullAccelY = (displacementY * tensionFactor * barge.acceleration) / barge.mass;
+  const fairleadPullX = ((480 - barge.x) * (0.6 + capstan.tension * 1.4)) * dt;
 
-  barge.vy += (pullAccel + currentAccel) * dt;
+  // Flowing water current pushes barge downstream and laterally
+  const currentAccelX = (waterCurrent.vx * 1.35) / barge.mass;
+  const currentAccelY = (waterCurrent.vy * 0.45) / barge.mass;
+
+  barge.vy += (pullAccelY + currentAccelY) * dt;
   barge.vy *= Math.pow(barge.drag, dt * 60);
 
-  // Gently center barge in the sluice channel
-  const centerOffset = 480 - barge.x;
-  barge.vx += (centerOffset * 2.0) * dt;
+  barge.vx += currentAccelX * dt + fairleadPullX;
   barge.vx *= Math.pow(barge.drag, dt * 60);
 
   // Clamp to maxSpeed for gradual, heavy movement
@@ -197,11 +212,15 @@ function updateBarge(dt) {
 
   barge.x += barge.vx * dt;
   barge.y += barge.vy * dt;
+
+  // Keep barge within sluice channel banks
+  barge.x = Math.max(438, Math.min(522, barge.x));
 }
 
 function update(dt) {
   gameState.time += dt;
 
+  updateWaterCurrent(dt);
   updatePlayer(dt);
   updateCapstan(dt);
   updateBarge(dt);
@@ -376,9 +395,10 @@ function drawSluiceChannel() {
   ctx.closePath();
   ctx.fill();
 
-  // Animated flowing water streaks
+  // Animated flowing water streaks angled with current direction
   ctx.strokeStyle = 'rgba(205, 240, 248, 0.45)';
   ctx.lineWidth = 2;
+  const driftX = (waterCurrent.vx / 24) * 6;
   for (let i = 0; i < 14; i++) {
     const progress = ((gameState.time * 0.65 + i / 14) % 1);
     const y = 205 + progress * 330;
@@ -387,7 +407,7 @@ function drawSluiceChannel() {
 
     ctx.beginPath();
     ctx.moveTo(480 + offset, y);
-    ctx.lineTo(480 + offset * 1.04, y + 18);
+    ctx.lineTo(480 + offset * 1.04 + driftX, y + 18);
     ctx.stroke();
   }
 
