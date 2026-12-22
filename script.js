@@ -1158,12 +1158,16 @@ function drawLevelHUD() {
   const cfg = LEVEL_CONFIGS[gameState.currentLevel];
   const obj = levelObjectives;
   const allDocked = obj.bargesDocked === barges.length;
+  const nearCap = capstans.find((c) => c.isPlayerNear);
+  const avgTension = Math.round(
+    (capstans.reduce((sum, c) => sum + c.tension, 0) / Math.max(1, capstans.length)) * 100
+  );
 
   ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
-  ctx.fillRect(16, 16, 340, 86);
+  ctx.fillRect(16, 16, 350, 108);
   ctx.strokeStyle = '#374151';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(16, 16, 340, 86);
+  ctx.strokeRect(16, 16, 350, 108);
 
   ctx.fillStyle = '#34d399';
   ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
@@ -1171,18 +1175,35 @@ function drawLevelHUD() {
   ctx.textBaseline = 'middle';
   ctx.fillText(cfg.name, 26, 30);
 
+  // Capstan status & barge progress line
+  ctx.fillStyle = nearCap ? '#fde68a' : '#9ca3af';
+  ctx.font = '11px system-ui, -apple-system, sans-serif';
+  const capStatus = nearCap ? 'READY' : 'OUT OF RANGE';
+  ctx.fillText(`Capstan: ${capStatus} | Tension: ${avgTension}% | Docked: ${obj.bargesDocked}/${barges.length}`, 26, 48);
+
   const steps = [
     { done: obj.reachedCapstan, text: '1. Reach capstan [WASD / Arrows]' },
     { done: obj.crankedOnce, text: '2. Crank capstan [E / Left-Click]' },
     { done: allDocked, text: `3. Dock barges (${obj.bargesDocked}/${barges.length} in DOCK)` },
   ];
 
-  ctx.font = '11px system-ui, -apple-system, sans-serif';
   steps.forEach((step, i) => {
     ctx.fillStyle = step.done ? '#6ee7b7' : '#e5e7eb';
     const prefix = step.done ? '[✓] ' : '[ ] ';
-    ctx.fillText(prefix + step.text, 26, 48 + i * 18);
+    ctx.fillText(prefix + step.text, 26, 68 + i * 18);
   });
+
+  // Bottom gameplay instructions bar
+  ctx.fillStyle = 'rgba(17, 24, 39, 0.78)';
+  ctx.fillRect(0, GAME_CONFIG.height - 24, GAME_CONFIG.width, 24);
+  ctx.fillStyle = '#d1d5db';
+  ctx.font = '11px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    'Move: WASD / Arrows  |  Capstan: E / L-Click (Crank), Q / R-Click (Slacken)  |  Mirrors: R / Click  |  Switches: F',
+    GAME_CONFIG.width / 2,
+    GAME_CONFIG.height - 12
+  );
 }
 
 function drawLevelCompleteOverlay() {
