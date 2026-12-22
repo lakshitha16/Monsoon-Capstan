@@ -46,6 +46,22 @@ const barge = {
   driftSpeed: 18,
 };
 
+const capstan = {
+  x: 375,
+  y: 235,
+  radius: 24,
+  angle: 0,
+  angularVelocity: 0,
+  crankSpeed: 2.6,
+  chainLength: 75,
+  minChainLength: 45,
+  maxChainLength: 290,
+  fairlead: { x: 446, y: 220 },
+  interactRadius: 56,
+  isPlayerNear: false,
+  tension: 0,
+};
+
 // Monsoon rain particles
 const rainDrops = Array.from({ length: 140 }, () => ({
   x: Math.random() * GAME_CONFIG.width,
@@ -113,9 +129,42 @@ function updatePlayer(dt) {
   player.y = Math.max(205, Math.min(GAME_CONFIG.height - halfH, player.y));
 }
 
+function updateCapstan(dt) {
+  const distToPlayer = Math.hypot(player.x - capstan.x, player.y - capstan.y);
+  capstan.isPlayerNear = distToPlayer <= capstan.interactRadius;
+
+  let inputTorque = 0;
+  if (capstan.isPlayerNear) {
+    if (keys['KeyE']) inputTorque -= 1; // Crank in (reel upstream)
+    if (keys['KeyQ']) inputTorque += 1; // Slacken (let out downstream)
+  }
+
+  if (inputTorque !== 0) {
+    capstan.angularVelocity = inputTorque * capstan.crankSpeed;
+    capstan.tension = inputTorque < 0 ? 1 : 0.25;
+  } else {
+    // Current pulls gently on the chain if not actively cranked
+    capstan.angularVelocity *= 0.88;
+    capstan.tension = 0.65;
+  }
+
+  capstan.angle += capstan.angularVelocity * dt;
+  capstan.chainLength += capstan.angularVelocity * 22 * dt;
+  capstan.chainLength = Math.max(
+    capstan.minChainLength,
+    Math.min(capstan.maxChainLength, capstan.chainLength)
+  );
+}
+
 function updateBarge(dt) {
-  // Gentle downstream current drift inside the sluice channel
-  barge.vy += (barge.driftSpeed - barge.vy) * (barge.acceleration / barge.mass) * dt;
+  // Target Y coupled to capstan chain payout from the fairlead
+  const bowOffset = barge.height / 2 - 6;
+  const targetY = capstan.fairlead.y + capstan.chainLength + bowOffset;
+
+  // Heavy inertia + downstream current drift
+  const pullForce = (targetY - barge.y) * 3.2;
+  barge.vy += ((pullForce + barge.driftSpeed * 0.25) / barge.mass) * dt * 10;
+  barge.vy *= barge.drag;
   barge.vx *= barge.drag;
 
   // Clamp to maxSpeed
@@ -128,18 +177,13 @@ function updateBarge(dt) {
 
   barge.x += barge.vx * dt;
   barge.y += barge.vy * dt;
-
-  // Loop barge back to top of sluiceway when it exits the bottom
-  if (barge.y - barge.height / 2 > GAME_CONFIG.height) {
-    barge.y = 200 - barge.height / 2;
-    barge.vy = barge.driftSpeed;
-  }
 }
 
 function update(dt) {
   gameState.time += dt;
 
   updatePlayer(dt);
+  updateCapstan(dt);
   updateBarge(dt);
 
   // Drift clouds
@@ -496,11 +540,122 @@ function drawPlayer() {
   ctx.fill();
 }
 
+function drawAnchorChain() {
+  const bowX = barge.x;
+  const bowY = barge.y - barge.height / 2 + 6;
+  const fl = capstan.fairlead;
+
+  // Draw chain from capstan drum to fairlead pulley
+  drawChainSegment(capstan.x, capstan.y, fl.x, fl.y, 0);
+
+  // Draw chain from fairlead pulley down to barge bow (with slight sag when slack)
+  const sag = (1 - capstan.tension) * 10;
+  drawChainSegment(fl.x, fl.y, bowX, bowY, sag);
+
+  // Fairlead iron ring/pulley on sluice bank
+  ctx.fillStyle = '#374151';
+  ctx.beginPath();
+  ctx.arc(fl.x, fl.y, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#9ca3af';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+}
+
+function drawChainSegment(x1, y1, x2, y2, sag) {
+  const dist = Math.hypot(x2 - x1, y2 - y1);
+  const links = Math.max(4, Math.floor(dist / 9));
+
+  ctx.strokeStyle = '#374151';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.quadraticCurveTo((x1 + x2) / 2, (y1 + y2) / 2 + sag, x2, y2);
+  ctx.stroke();
+
+  // Individual chain link highlights
+  ctx.fillStyle = '#9ca3af';
+  for (let i = 1; i < links; i++) {
+    const t = i / links;
+    const invT = 1 - t;
+    const midX = (x1 + x2) / 2;
+    const midY = (y1 + y2) / 2 + sag;
+    const lx = invT * invT * x1 + 2 * invT * t * midX + t * t * x2;
+    const ly = invT * invT * y1 + 2 * invT * t * midY + t * t * y2;
+
+    ctx.beginPath();
+    ctx.arc(lx, ly, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawCapstan() {
+  const { x, y, radius, angle } = capstan;
+
+  // Stone/timber base platform
+  ctx.fillStyle = '#4b382a';
+  ctx.beginPath();
+  ctx.arc(x, y, radius + 6, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Outer rotating wooden wheel
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+
+  ctx.fillStyle = '#6b4528';
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#3b2618';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Capstan spokes & handles
+  ctx.strokeStyle = '#8b5e34';
+  ctx.lineWidth = 4;
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * -radius, Math.sin(a) * -radius);
+    ctx.lineTo(Math.cos(a) * radius, Math.sin(a) * radius);
+    ctx.stroke();
+
+    // Handle pegs
+    ctx.fillStyle = '#d4a373';
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * (radius - 2), Math.sin(a) * (radius - 2), 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Center iron hub
+  ctx.fillStyle = '#374151';
+  ctx.beginPath();
+  ctx.arc(0, 0, 7, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  // Interaction prompt when player is nearby
+  if (capstan.isPlayerNear) {
+    ctx.fillStyle = 'rgba(17, 24, 39, 0.8)';
+    ctx.fillRect(x - 66, y - radius - 30, 132, 20);
+    ctx.fillStyle = '#f9fafb';
+    ctx.font = '12px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('[E] Crank  [Q] Slacken', x, y - radius - 20);
+  }
+}
+
 function draw() {
   drawSkyAndHills();
   drawTerraces();
   drawSluiceChannel();
+  drawAnchorChain();
   drawBarge();
+  drawCapstan();
   drawMuddyPathwaysAndBridges();
   drawPlayer();
   drawRipplesAndRain();
