@@ -15,7 +15,32 @@ const gameState = {
   lastTime: 0,
   accumulator: 0,
   isRunning: true,
+  time: 0,
 };
+
+// Monsoon rain particles
+const rainDrops = Array.from({ length: 140 }, () => ({
+  x: Math.random() * GAME_CONFIG.width,
+  y: Math.random() * GAME_CONFIG.height,
+  length: 10 + Math.random() * 14,
+  speed: 420 + Math.random() * 220,
+  alpha: 0.2 + Math.random() * 0.35,
+}));
+
+// Drifting monsoon clouds
+const clouds = [
+  { x: 80, y: 48, w: 220, h: 46, speed: 8 },
+  { x: 360, y: 32, w: 280, h: 56, speed: 6 },
+  { x: 690, y: 58, w: 240, h: 44, speed: 10 },
+];
+
+// Water ripples on paddy basins
+const ripples = Array.from({ length: 12 }, (_, i) => ({
+  x: 120 + ((i * 73) % 720),
+  y: 230 + ((i * 47) % 260),
+  phase: Math.random() * Math.PI * 2,
+  speed: 1.8 + Math.random() * 1.2,
+}));
 
 function configureCanvas() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -28,31 +53,296 @@ function configureCanvas() {
 }
 
 function update(dt) {
-  // Fixed-timestep game logic using dt (in seconds)
+  gameState.time += dt;
+
+  // Drift clouds
+  for (const cloud of clouds) {
+    cloud.x += cloud.speed * dt;
+    if (cloud.x - 40 > GAME_CONFIG.width) {
+      cloud.x = -cloud.w - 40;
+    }
+  }
+
+  // Update rain
+  for (const drop of rainDrops) {
+    drop.x -= drop.speed * 0.22 * dt;
+    drop.y += drop.speed * dt;
+    if (drop.y > GAME_CONFIG.height) {
+      drop.y = -drop.length;
+      drop.x = Math.random() * (GAME_CONFIG.width + 120);
+    }
+  }
+
+  // Update ripples
+  for (const ripple of ripples) {
+    ripple.phase += ripple.speed * dt;
+  }
+}
+
+function drawSkyAndHills() {
+  // Overcast monsoon sky gradient
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, 220);
+  skyGrad.addColorStop(0, '#2c3e50');
+  skyGrad.addColorStop(0.6, '#4a6073');
+  skyGrad.addColorStop(1, '#788f9c');
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, GAME_CONFIG.width, 230);
+
+  // Drifting rain clouds
+  for (const cloud of clouds) {
+    ctx.fillStyle = 'rgba(36, 49, 64, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(cloud.x + cloud.w * 0.3, cloud.y, cloud.w * 0.32, cloud.h * 0.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(cloud.x + cloud.w * 0.65, cloud.y + 6, cloud.w * 0.35, cloud.h * 0.45, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Distant misty hills
+  ctx.fillStyle = '#3c5750';
+  ctx.beginPath();
+  ctx.moveTo(0, 190);
+  ctx.quadraticCurveTo(180, 115, 390, 165);
+  ctx.quadraticCurveTo(610, 105, 830, 155);
+  ctx.lineTo(960, 135);
+  ctx.lineTo(960, 240);
+  ctx.lineTo(0, 240);
+  ctx.closePath();
+  ctx.fill();
+
+  // Midground hillside
+  ctx.fillStyle = '#2f4d3d';
+  ctx.beginPath();
+  ctx.moveTo(0, 210);
+  ctx.quadraticCurveTo(260, 150, 520, 190);
+  ctx.quadraticCurveTo(760, 155, 960, 195);
+  ctx.lineTo(960, 260);
+  ctx.lineTo(0, 260);
+  ctx.closePath();
+  ctx.fill();
+
+  // Swaying distant palm silhouettes
+  const sway = Math.sin(gameState.time * 1.6) * 4;
+  drawPalmSilhouette(110, 165, 42, sway);
+  drawPalmSilhouette(145, 172, 34, sway * 0.8);
+  drawPalmSilhouette(820, 158, 46, sway * 1.1);
+}
+
+function drawPalmSilhouette(x, y, height, sway) {
+  ctx.strokeStyle = '#233b31';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.quadraticCurveTo(x + sway * 0.5, y - height * 0.5, x + sway, y - height);
+  ctx.stroke();
+
+  const topX = x + sway;
+  const topY = y - height;
+  ctx.lineWidth = 2;
+  const angles = [-2.5, -1.8, -0.9, -0.2, 0.4];
+  for (const a of angles) {
+    ctx.beginPath();
+    ctx.moveTo(topX, topY);
+    ctx.quadraticCurveTo(
+      topX + Math.cos(a) * 14,
+      topY + Math.sin(a) * 10 - 4,
+      topX + Math.cos(a) * 24,
+      topY + Math.sin(a) * 18 + 4
+    );
+    ctx.stroke();
+  }
+}
+
+function drawTerraces() {
+  const terraces = [
+    { y: 205, h: 65, color: '#4c8c4a', bund: '#6e5239' },
+    { y: 265, h: 75, color: '#427f41', bund: '#664a33' },
+    { y: 335, h: 85, color: '#397339', bund: '#5c422d' },
+    { y: 415, h: 125, color: '#2f6632', bund: '#523a27' },
+  ];
+
+  terraces.forEach((t, idx) => {
+    // Green paddy basin
+    ctx.fillStyle = t.color;
+    ctx.fillRect(0, t.y, GAME_CONFIG.width, t.h);
+
+    // Subtle flooded water sheen on paddy
+    ctx.fillStyle = 'rgba(110, 175, 190, 0.18)';
+    ctx.fillRect(0, t.y + 8, GAME_CONFIG.width, t.h - 14);
+
+    // Earthen terrace bund (muddy ridge)
+    ctx.fillStyle = t.bund;
+    ctx.fillRect(0, t.y, GAME_CONFIG.width, 10);
+
+    // Grassy edge along bund
+    ctx.fillStyle = '#5da349';
+    ctx.fillRect(0, t.y - 2, GAME_CONFIG.width, 4);
+
+    // Swaying rice stalks
+    drawRiceStalks(t.y + 18, t.h - 24, idx);
+  });
+}
+
+function drawRiceStalks(startY, bandHeight, seed) {
+  const sway = Math.sin(gameState.time * 2.2 + seed) * 2.5;
+  ctx.strokeStyle = '#6db852';
+  ctx.lineWidth = 1.5;
+
+  for (let x = 24; x < GAME_CONFIG.width; x += 28) {
+    // Leave space for the central sluice channel
+    if (x > 410 && x < 550) continue;
+
+    const y = startY + ((x * 13 + seed * 19) % Math.max(12, bandHeight));
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + sway - 2, y - 10);
+    ctx.moveTo(x + 4, y);
+    ctx.lineTo(x + 4 + sway + 1, y - 9);
+    ctx.stroke();
+  }
+}
+
+function drawSluiceChannel() {
+  // Stone/muddy banks of the central sluiceway
+  ctx.fillStyle = '#4e3b2b';
+  ctx.beginPath();
+  ctx.moveTo(435, 200);
+  ctx.lineTo(525, 200);
+  ctx.lineTo(565, 540);
+  ctx.lineTo(395, 540);
+  ctx.closePath();
+  ctx.fill();
+
+  // Flowing water channel
+  const waterGrad = ctx.createLinearGradient(0, 200, 0, 540);
+  waterGrad.addColorStop(0, '#4f96a8');
+  waterGrad.addColorStop(1, '#2f6f82');
+  ctx.fillStyle = waterGrad;
+  ctx.beginPath();
+  ctx.moveTo(448, 200);
+  ctx.lineTo(512, 200);
+  ctx.lineTo(548, 540);
+  ctx.lineTo(412, 540);
+  ctx.closePath();
+  ctx.fill();
+
+  // Animated flowing water streaks
+  ctx.strokeStyle = 'rgba(205, 240, 248, 0.45)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 14; i++) {
+    const progress = ((gameState.time * 0.65 + i / 14) % 1);
+    const y = 205 + progress * 330;
+    const halfWidth = 30 + progress * 34;
+    const offset = Math.sin(i * 2.3) * (halfWidth * 0.55);
+
+    ctx.beginPath();
+    ctx.moveTo(480 + offset, y);
+    ctx.lineTo(480 + offset * 1.04, y + 18);
+    ctx.stroke();
+  }
+
+  // Sluice gates at terrace drops
+  drawSluiceGate(480, 265, 72);
+  drawSluiceGate(480, 335, 86);
+  drawSluiceGate(480, 415, 102);
+}
+
+function drawSluiceGate(centerX, y, width) {
+  const left = centerX - width / 2;
+
+  // Wooden gate posts
+  ctx.fillStyle = '#3b2618';
+  ctx.fillRect(left - 6, y - 16, 8, 26);
+  ctx.fillRect(left + width - 2, y - 16, 8, 26);
+
+  // Crossbeam
+  ctx.fillStyle = '#5c3c24';
+  ctx.fillRect(left - 8, y - 16, width + 16, 6);
+
+  // Whitewater foam below sluice drop
+  const foamPulse = Math.sin(gameState.time * 7 + y) * 2;
+  ctx.fillStyle = 'rgba(225, 248, 255, 0.65)';
+  ctx.fillRect(left + 6, y + 4 + foamPulse * 0.3, width - 12, 5);
+}
+
+function drawMuddyPathwaysAndBridges() {
+  // Winding muddy pathway on left & right terraces
+  ctx.strokeStyle = '#73563c';
+  ctx.lineWidth = 18;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 305);
+  ctx.quadraticCurveTo(210, 290, 428, 305);
+  ctx.moveTo(532, 305);
+  ctx.quadraticCurveTo(740, 320, 960, 295);
+  ctx.stroke();
+
+  // Lower muddy path
+  ctx.lineWidth = 22;
+  ctx.beginPath();
+  ctx.moveTo(0, 465);
+  ctx.quadraticCurveTo(220, 445, 414, 465);
+  ctx.moveTo(546, 465);
+  ctx.quadraticCurveTo(760, 480, 960, 455);
+  ctx.stroke();
+
+  // Wooden bridges spanning the sluice channel
+  drawWoodenBridge(424, 292, 112, 26);
+  drawWoodenBridge(410, 450, 140, 30);
+}
+
+function drawWoodenBridge(x, y, width, height) {
+  // Bridge shadow on water
+  ctx.fillStyle = 'rgba(15, 25, 30, 0.35)';
+  ctx.fillRect(x + 4, y + 6, width, height);
+
+  // Wooden planks
+  const plankCount = 8;
+  const plankW = width / plankCount;
+  for (let i = 0; i < plankCount; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#7c5333' : '#6b4528';
+    ctx.fillRect(x + i * plankW, y, plankW - 2, height);
+  }
+
+  // Side rails
+  ctx.fillStyle = '#4a2e19';
+  ctx.fillRect(x - 2, y - 4, width + 4, 4);
+  ctx.fillRect(x - 2, y + height, width + 4, 4);
+}
+
+function drawRipplesAndRain() {
+  // Paddy water ripples
+  ctx.strokeStyle = 'rgba(200, 235, 245, 0.35)';
+  ctx.lineWidth = 1.2;
+  for (const r of ripples) {
+    const radius = ((Math.sin(r.phase) + 1) * 0.5) * 9 + 2;
+    ctx.beginPath();
+    ctx.ellipse(r.x, r.y, radius * 1.8, radius * 0.6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Monsoon rain streaks
+  ctx.lineWidth = 1.2;
+  for (const drop of rainDrops) {
+    ctx.strokeStyle = `rgba(210, 230, 245, ${drop.alpha})`;
+    ctx.beginPath();
+    ctx.moveTo(drop.x, drop.y);
+    ctx.lineTo(drop.x - drop.length * 0.22, drop.y + drop.length);
+    ctx.stroke();
+  }
 }
 
 function draw() {
-  // Clear canvas
-  ctx.fillStyle = '#1f2937';
-  ctx.fillRect(0, 0, GAME_CONFIG.width, GAME_CONFIG.height);
-
-  // Placeholder text
-  ctx.fillStyle = '#f9fafb';
-  ctx.font = '24px system-ui, -apple-system, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(
-    `2D Canvas Ready (${GAME_CONFIG.width}x${GAME_CONFIG.height} @ ${GAME_CONFIG.targetFps} FPS)`,
-    GAME_CONFIG.width / 2,
-    GAME_CONFIG.height / 2
-  );
+  drawSkyAndHills();
+  drawTerraces();
+  drawSluiceChannel();
+  drawMuddyPathwaysAndBridges();
+  drawRipplesAndRain();
 }
 
 function gameLoop(timestamp) {
   const rawDelta = (timestamp - gameState.lastTime) / 1000;
   gameState.lastTime = timestamp;
 
-  // Clamp delta to avoid large jumps after tab switches
   const deltaTime = Math.min(rawDelta, GAME_CONFIG.maxDelta);
 
   if (gameState.isRunning) {
