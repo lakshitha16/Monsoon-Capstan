@@ -72,6 +72,17 @@ const waterCurrent = {
   surgeAmplitude: 16,
 };
 
+const mirrors = [
+  { x: 210, y: 300, angle: -0.4, targetAngle: -0.4, isPlayerNear: false, isHovered: false, activeFlash: 0 },
+  { x: 720, y: 305, angle: 0.6, targetAngle: 0.6, isPlayerNear: false, isHovered: false, activeFlash: 0 },
+  { x: 640, y: 458, angle: -0.8, targetAngle: -0.8, isPlayerNear: false, isHovered: false, activeFlash: 0 },
+];
+
+const MIRROR_CONFIG = {
+  interactRadius: 48,
+  stepAngle: Math.PI / 6,
+};
+
 // Monsoon rain particles
 const rainDrops = Array.from({ length: 140 }, () => ({
   x: Math.random() * GAME_CONFIG.width,
@@ -217,6 +228,22 @@ function updateBarge(dt) {
   barge.x = Math.max(438, Math.min(522, barge.x));
 }
 
+function updateMirrors(dt) {
+  for (const m of mirrors) {
+    const dist = Math.hypot(player.x - m.x, player.y - m.y);
+    m.isPlayerNear = dist <= MIRROR_CONFIG.interactRadius;
+
+    const diff = m.targetAngle - m.angle;
+    m.angle += diff * Math.min(1, dt * 14);
+    m.activeFlash = Math.max(0, m.activeFlash - dt * 3);
+  }
+}
+
+function rotateMirror(mirror, direction) {
+  mirror.targetAngle += direction * MIRROR_CONFIG.stepAngle;
+  mirror.activeFlash = 1;
+}
+
 function update(dt) {
   gameState.time += dt;
 
@@ -224,6 +251,7 @@ function update(dt) {
   updatePlayer(dt);
   updateCapstan(dt);
   updateBarge(dt);
+  updateMirrors(dt);
 
   // Drift clouds
   for (const cloud of clouds) {
@@ -703,6 +731,55 @@ function drawCapstan() {
   }
 }
 
+function drawMirrors() {
+  for (const m of mirrors) {
+    // Ground shadow & wooden post base
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+    ctx.beginPath();
+    ctx.ellipse(m.x, m.y + 10, 12, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#4a2e19';
+    ctx.fillRect(m.x - 3, m.y - 4, 6, 14);
+
+    // Subtle reflection beam indicator
+    ctx.save();
+    ctx.translate(m.x, m.y - 6);
+    ctx.rotate(m.angle);
+
+    const beamAlpha = m.activeFlash > 0.1 ? 0.35 : 0.14;
+    ctx.fillStyle = `rgba(224, 242, 254, ${beamAlpha})`;
+    ctx.beginPath();
+    ctx.moveTo(0, -14);
+    ctx.lineTo(48, -26);
+    ctx.lineTo(48, 26);
+    ctx.lineTo(0, 14);
+    ctx.closePath();
+    ctx.fill();
+
+    // Mirror frame
+    ctx.fillStyle = m.isPlayerNear || m.isHovered ? '#fbbf24' : '#6b7280';
+    ctx.fillRect(-4, -16, 8, 32);
+
+    // Reflective glass surface
+    ctx.fillStyle = m.activeFlash > 0.1 ? '#ffffff' : '#bae6fd';
+    ctx.fillRect(-1, -14, 4, 28);
+
+    ctx.restore();
+
+    // Interaction prompt when player is nearby
+    if (m.isPlayerNear) {
+      ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
+      ctx.fillRect(m.x - 56, m.y - 38, 112, 20);
+      ctx.fillStyle = '#f9fafb';
+      ctx.font = '11px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('[R / Click] Rotate', m.x, m.y - 28);
+    }
+  }
+}
+
 function draw() {
   drawSkyAndHills();
   drawTerraces();
@@ -711,6 +788,7 @@ function draw() {
   drawBarge();
   drawCapstan();
   drawMuddyPathwaysAndBridges();
+  drawMirrors();
   drawPlayer();
   drawRipplesAndRain();
 }
@@ -751,10 +829,21 @@ function init() {
     if (!e.repeat) {
       if (e.code === 'KeyE') stepCapstan(-1);
       if (e.code === 'KeyQ') stepCapstan(1);
+      if (e.code === 'KeyR') {
+        const nearMirror = mirrors.find((m) => m.isPlayerNear);
+        if (nearMirror) rotateMirror(nearMirror, 1);
+      }
     }
   });
   window.addEventListener('keyup', (e) => {
     keys[e.code] = false;
+  });
+
+  canvas.addEventListener('mousemove', (e) => {
+    const pos = getCanvasCoords(e.clientX, e.clientY);
+    for (const m of mirrors) {
+      m.isHovered = Math.hypot(pos.x - m.x, pos.y - m.y) <= 24;
+    }
   });
 
   canvas.addEventListener('mousedown', (e) => {
@@ -763,6 +852,15 @@ function init() {
     if (distToCapstan <= capstan.radius + 16) {
       if (e.button === 0) stepCapstan(-1);
       if (e.button === 2) stepCapstan(1);
+      return;
+    }
+
+    for (const m of mirrors) {
+      if (Math.hypot(pos.x - m.x, pos.y - m.y) <= 24) {
+        if (e.button === 0) rotateMirror(m, 1);
+        if (e.button === 2) rotateMirror(m, -1);
+        break;
+      }
     }
   });
 
