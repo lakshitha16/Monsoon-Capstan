@@ -84,8 +84,13 @@ const monsoonRunoff = {
 
 const LEVEL_1 = {
   name: 'Level 1: Calm Paddy Sluice',
-  goalText: 'Walk to the capstan and crank [E / Click] to haul the barge to the dock',
   dockY: 265,
+  dockX: 480,
+  objectives: {
+    reachedCapstan: false,
+    crankedOnce: false,
+    bargeDocked: false,
+  },
 };
 
 const mirrors = [
@@ -186,12 +191,18 @@ function stepCapstan(direction) {
     capstan.targetAngle += direction * capstan.toothAngle;
     capstan.tension = direction < 0 ? 1 : 0.25;
     capstan.pawlFlash = 1;
+    if (direction < 0) {
+      LEVEL_1.objectives.crankedOnce = true;
+    }
   }
 }
 
 function updateCapstan(dt) {
   const distToPlayer = Math.hypot(player.x - capstan.x, player.y - capstan.y);
   capstan.isPlayerNear = distToPlayer <= capstan.interactRadius;
+  if (capstan.isPlayerNear) {
+    LEVEL_1.objectives.reachedCapstan = true;
+  }
 
   // Smoothly snap wheel angle toward targetAngle
   const angleDiff = capstan.targetAngle - capstan.angle;
@@ -321,6 +332,9 @@ function resetGame() {
   capstan.tension = 0.65;
 
   monsoonRunoff.level = 0.15;
+  LEVEL_1.objectives.reachedCapstan = false;
+  LEVEL_1.objectives.crankedOnce = false;
+  LEVEL_1.objectives.bargeDocked = false;
   gameState.isGameOver = false;
   gameState.isLevelComplete = false;
   gameState.isRunning = true;
@@ -362,8 +376,11 @@ function checkCollisions() {
     return;
   }
 
-  // Level 1 win condition: barge hauled into the upstream dock zone
-  if (barge.y <= LEVEL_1.dockY) {
+  // Level 1 win condition: barge hauled and aligned inside the upstream dock zone
+  const inDockY = barge.y <= LEVEL_1.dockY;
+  const inDockX = Math.abs(barge.x - LEVEL_1.dockX) <= 24;
+  if (inDockY && inDockX) {
+    LEVEL_1.objectives.bargeDocked = true;
     gameState.isLevelComplete = true;
     gameState.isRunning = false;
   }
@@ -869,6 +886,16 @@ function drawCapstan() {
   ctx.fillRect(0, -3, 12, 6);
   ctx.restore();
 
+  // Pulsing target ring around capstan until player reaches it
+  if (!LEVEL_1.objectives.reachedCapstan) {
+    const pulse = (Math.sin(gameState.time * 4) + 1) * 0.5;
+    ctx.strokeStyle = `rgba(52, 211, 153, ${0.4 + pulse * 0.5})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, radius + 12 + pulse * 6, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
   // Interaction prompt when player is nearby
   if (capstan.isPlayerNear) {
     ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
@@ -917,7 +944,17 @@ function drawMirrors() {
 
     ctx.restore();
 
-    // Interaction prompt when player is nearby
+    // Pulsing target ring around capstan until player reaches it
+  if (!LEVEL_1.objectives.reachedCapstan) {
+    const pulse = (Math.sin(gameState.time * 4) + 1) * 0.5;
+    ctx.strokeStyle = `rgba(52, 211, 153, ${0.4 + pulse * 0.5})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, radius + 12 + pulse * 6, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Interaction prompt when player is nearby
     if (m.isPlayerNear) {
       ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
       ctx.fillRect(m.x - 56, m.y - 38, 112, 20);
@@ -1029,21 +1066,33 @@ function drawGameOverOverlay() {
 }
 
 function drawLevelHUD() {
-  ctx.fillStyle = 'rgba(17, 24, 39, 0.8)';
-  ctx.fillRect(16, 16, 360, 48);
+  const obj = LEVEL_1.objectives;
+  const distRemaining = Math.max(0, Math.round(barge.y - LEVEL_1.dockY));
+
+  ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
+  ctx.fillRect(16, 16, 330, 86);
   ctx.strokeStyle = '#374151';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(16, 16, 360, 48);
+  ctx.strokeRect(16, 16, 330, 86);
 
   ctx.fillStyle = '#34d399';
   ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(LEVEL_1.name, 26, 31);
+  ctx.fillText(LEVEL_1.name, 26, 30);
 
-  ctx.fillStyle = '#e5e7eb';
+  const steps = [
+    { done: obj.reachedCapstan, text: '1. Reach capstan [WASD / Arrows]' },
+    { done: obj.crankedOnce, text: '2. Crank capstan [E / Left-Click]' },
+    { done: obj.bargeDocked, text: `3. Dock barge (${distRemaining}m to DOCK)` },
+  ];
+
   ctx.font = '11px system-ui, -apple-system, sans-serif';
-  ctx.fillText(LEVEL_1.goalText, 26, 50);
+  steps.forEach((step, i) => {
+    ctx.fillStyle = step.done ? '#6ee7b7' : '#e5e7eb';
+    const prefix = step.done ? '[✓] ' : '[ ] ';
+    ctx.fillText(prefix + step.text, 26, 48 + i * 18);
+  });
 }
 
 function drawLevelCompleteOverlay() {
