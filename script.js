@@ -212,6 +212,7 @@ function stepCapstan(cap, direction) {
     cap.targetAngle += direction * cap.toothAngle;
     cap.tension = direction < 0 ? 1 : 0.25;
     cap.pawlFlash = 1;
+    playTone(direction < 0 ? 220 : 165, 0.06, 'square', 0.06);
     if (direction < 0) {
       levelObjectives.crankedOnce = true;
     }
@@ -312,6 +313,7 @@ function updateMirrors(dt) {
 function rotateMirror(mirror, direction) {
   mirror.targetAngle += direction * MIRROR_CONFIG.stepAngle;
   mirror.activeFlash = 1;
+  playTone(440, 0.07, 'sine', 0.05);
 }
 
 function toggleSwitch(sw) {
@@ -341,10 +343,38 @@ function rectsOverlap(a, b) {
   );
 }
 
+let audioCtx = null;
+
+function playTone(freq, duration, type = 'triangle', volume = 0.08) {
+  try {
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      audioCtx = new Ctx();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration);
+  } catch {
+    // Ignore audio errors if blocked by browser autoplay policy
+  }
+}
+
 function triggerGameOver(reason) {
   gameState.isGameOver = true;
   gameState.isRunning = false;
   gameState.failReason = reason;
+  playTone(130, 0.35, 'sawtooth', 0.1);
 }
 
 let capstans = [];
@@ -464,6 +494,8 @@ function checkCollisions() {
   if (dockedCount === barges.length) {
     gameState.isLevelComplete = true;
     gameState.isRunning = false;
+    playTone(523.25, 0.18, 'sine', 0.09);
+    setTimeout(() => playTone(659.25, 0.28, 'sine', 0.09), 110);
   }
 }
 
